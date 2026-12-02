@@ -592,3 +592,14 @@ def test_custom_threshold():
 
     # Custom (lower) threshold should have at least as many cells passing as default
     assert threshold_cells_custom >= threshold_cells_default
+
+def test_generate_report_features_subset_and_reorder():
+    import anndata as ad
+    rng = np.random.default_rng(0)
+    adata = ad.AnnData(rng.random((20, 4)))
+    adata.var_names = ['a', 'b', 'c', 'd']
+    adata.obs['grp'] = ['x'] * 10 + ['y'] * 10
+    full = generate_report_from_adata(adata, group_by='grp', agg_func='mean')['agg_values']
+    sub = generate_report_from_adata(adata, group_by='grp', agg_func='mean', features=['d', 'a'])['agg_values']
+    # features are rows of agg_values
+    pd.testing.assert_frame_equal(sub.loc[['d', 'a']], full.loc[['d', 'a']], check_like=True)

@@ -722,3 +722,31 @@ def test_get_sccellfie_dataset_threshold_invalid_percentiles_raises():
             chunk_size=100, reservoir_size=100, verbose=False,
             lower_percentile=-1, upper_percentile=75,
         )
+
+def test_sccellfie_dataset_threshold_layer_ignores_X_normalization_flag():
+    # uns['normalization'] describes .X; a raw-counts layer must still be normalized.
+    raw = create_controlled_adata()
+    genes = list(raw.var_names)
+    expected = get_sccellfie_dataset_threshold(raw, gene_set=genes, verbose=False, random_state=0)
+
+    adata = raw.copy()
+    adata.layers['counts'] = adata.X.copy()
+    adata.X = adata.X * 0  # X is no longer counts
+    adata.uns['normalization'] = {'method': 'total_counts'}
+    got = get_sccellfie_dataset_threshold(adata, gene_set=genes, layer='counts', verbose=False, random_state=0)
+    assert_frame_equal(got, expected)
+
+
+def test_estimators_accept_dense_X():
+    adata = create_controlled_adata()
+    adata.X = adata.X.toarray() if sparse.issparse(adata.X) else np.asarray(adata.X)
+    for fn in (get_local_mean_threshold, get_global_mean_threshold, get_local_percentile_threshold,
+               get_global_percentile_threshold, get_local_trimean_threshold, get_global_trimean_threshold):
+        out = fn(adata)
+        assert list(out.index) == list(adata.var_names)
+
+
+def test_global_percentile_list_indexed_by_genes():
+    adata = create_controlled_adata()
+    out = get_global_percentile_threshold(adata, percentile=[0.25, 0.75])
+    assert list(out.index) == list(adata.var_names)

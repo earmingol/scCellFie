@@ -145,8 +145,11 @@ def run_sccellfie_pipeline(adata, organism='human', sccellfie_data_folder=None, 
         met_genes = None
         first_group = True
 
-        for celltype, df in tqdm(adata.obs.groupby(groupby), desc='Processing groups', disable=disable_pbar):
-            adata_tmp = adata[df.index, :].copy()
+        # observed=True: skip unused categories (empty groups)
+        for celltype, df in tqdm(adata.obs.groupby(groupby, observed=True), desc='Processing groups',
+                                 disable=disable_pbar):
+            # Backed objects can't .copy() without a filename; load only this group into memory
+            adata_tmp = adata[df.index, :].to_memory() if adata.isbacked else adata[df.index, :].copy()
 
             if first_group:
                 preprocessed_db = process_chunk(adata=adata_tmp,
@@ -191,7 +194,7 @@ def run_sccellfie_pipeline(adata, organism='human', sccellfie_data_folder=None, 
             if save_folder:
                 save_adata(adata=preprocessed_db['adata'],
                            output_directory=save_folder,
-                           filename=save_filename + '_' + celltype.replace(' ', '_'),
+                           filename=save_filename + '_' + str(celltype).replace(' ', '_').replace('/', '_'),
                            verbose=False)
         if verbose:
             print("\n==== scCellFie Pipeline: Processing completed successfully ====")
@@ -303,12 +306,13 @@ def process_chunk(adata, sccellfie_db, n_counts_col, smooth_cells, alpha, chunk_
         adata = adata.to_memory()
 
     # Preprocessing
-    adata.layers['counts'] = adata.X.copy()
     should_normalize = True  # Default assumption
     if 'normalization' in adata.uns:
         if 'method' in adata.uns['normalization']:
             should_normalize = adata.uns['normalization']['method'] != 'total_counts'
     if should_normalize:
+        # Back up raw counts only when X is still raw; on re-runs X is already normalized
+        adata.layers['counts'] = adata.X.copy()
         normalize_adata(adata, n_counts_key=n_counts_col)
 
     # Check for presence of neighbors / Run this earlier to use HVGs
@@ -316,6 +320,7 @@ def process_chunk(adata, sccellfie_db, n_counts_col, smooth_cells, alpha, chunk_
         if verbose:
             print("\n---- scCellFie Step: Computing neighbors ----")
         compute_neighbors_pipeline(adata=adata, batch_key=batch_key, n_neighbors=n_neighbors,
+                                   neighbors_key=neighbors_key,
                                    verbose=verbose)
 
     # Transform gene names if necessary
@@ -401,7 +406,7 @@ def process_chunk(adata, sccellfie_db, n_counts_col, smooth_cells, alpha, chunk_
     return preprocessed_db
 
 
-def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True):
+def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True, neighbors_key='neighbors'):
     """
     Computes neighbors for the AnnData object. In addition,
     finds the UMAP embeddings from these neighbors if not present.
@@ -422,17 +427,24 @@ def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True):
     verbose : bool, optional (default: True)
         Whether to print messages during the processing.
 
+    neighbors_key : str, optional (default: 'neighbors')
+        Key in adata.uns under which the neighbors are stored (scanpy's `key_added`).
+
     Returns
     -------
     None
-        The neighbors are stored in adata.uns['neighbors'].
+        The neighbors are stored in adata.uns[neighbors_key].
         UMAP embeddings are stored in adata.obsm['X_umap'] if not present.
     """
     bdata = adata.copy()
     if 'normalization' not in bdata.uns.keys():
         sc.pp.normalize_total(bdata, target_sum=1e4)
     sc.pp.log1p(bdata)
-    sc.pp.highly_variable_genes(bdata, n_top_genes=2000, flavor='seurat_v3', batch_key=batch_key)
+    if 'counts' in bdata.layers:  # seurat_v3 models raw counts
+        sc.pp.highly_variable_genes(bdata, n_top_genes=2000, flavor='seurat_v3', batch_key=batch_key,
+                                    layer='counts')
+    else:  # no raw counts available: use the log-normalized flavor
+        sc.pp.highly_variable_genes(bdata, n_top_genes=2000, flavor='seurat', batch_key=batch_key)
     sc.tl.pca(bdata)
     adata.obsm['X_pca'] = bdata.obsm['X_pca']
     if batch_key:
@@ -448,6 +460,7 @@ def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True):
             rep = 'X_pca'
     else:
         rep = 'X_pca'
-    sc.pp.neighbors(adata, use_rep=rep, n_neighbors=n_neighbors)
+    key_added = None if neighbors_key == 'neighbors' else neighbors_key
+    sc.pp.neighbors(adata, use_rep=rep, n_neighbors=n_neighbors, key_added=key_added)
     if 'X_umap' not in adata.obsm.keys():
-        sc.tl.umap(adata)
+        sc.tl.umap(adata, neighbors_key=neighbors_key)

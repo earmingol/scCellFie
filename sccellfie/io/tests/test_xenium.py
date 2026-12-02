@@ -150,3 +150,13 @@ def test_read_xenium_slide_id_subdir(tmp_path, monkeypatch):
 
     adata = read_xenium(root, slide_id="slideX", segmentation="cell", verbose=False)
     assert adata.n_obs == 1
+
+
+def test_attach_clusters_partial_coverage(tmp_path):
+    from sccellfie.io.xenium import _attach_clusters
+    adata = AnnData(np.zeros((4, 1), dtype=np.float32))
+    adata.obs_names = ['c1', 'c2', 'c3', 'c4']
+    pd.DataFrame({'Barcode': ['c1', 'c3', 'c4'], 'Cluster': [2, 1, 2]}).to_csv(tmp_path / 'clusters.csv', index=False)
+    _attach_clusters(adata, tmp_path / 'clusters.csv', verbose=False)
+    assert adata.obs['cluster'].tolist()[0] == '2' and pd.isna(adata.obs['cluster'].iloc[1])
+    assert list(adata.obs['cluster'].cat.categories) == ['1', '2']

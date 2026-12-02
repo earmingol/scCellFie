@@ -271,3 +271,19 @@ def test_markers_to_dict_integration_with_quick_markers():
         assert isinstance(cluster_genes, list)
         assert all(isinstance(gene, str) for gene in cluster_genes)
         assert len(cluster_genes) <= 3
+
+def test_quick_markers_cluster_labels_with_unused_and_string_groups():
+    import anndata as ad
+    n = 30
+    X = np.zeros((3 * n, 3))
+    for k in range(3):
+        X[k * n:(k + 1) * n, k] = 1  # gene k is the marker of cluster k
+    adata = ad.AnnData(X)
+    adata.var_names = ['G0', 'G1', 'G2']
+    labels = ['A'] * n + ['B'] * n + ['C'] * n
+    adata.obs['ct'] = pd.Categorical(labels, categories=['A', 'B', 'C', 'unused'])
+    sub = quick_markers(adata, cluster_key='ct', cell_groups=['A', 'C'])
+    assert dict(zip(sub['gene'], sub['cluster'])) == {'G0': 'A', 'G2': 'C'}
+    adata.obs['ct'] = labels  # plain strings
+    full = quick_markers(adata, cluster_key='ct')
+    assert dict(zip(full['gene'], full['cluster'])) == {'G0': 'A', 'G1': 'B', 'G2': 'C'}

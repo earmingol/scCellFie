@@ -468,7 +468,7 @@ def create_beeswarm_plot(df, x='log2FC', y='cell_type', cohen_threshold=0.5, pva
         Line2D([0], [0], marker='o', color='w',
                markerfacecolor=color_map['NS'],
                markersize=lgd_marker_size,
-               label=f"FDR $\geq$ {pval_threshold}"  # or Cohen's D < $\pm${cohen_threshold}"
+               label=rf"FDR $\geq$ {pval_threshold}"  # or Cohen's D < $\pm${cohen_threshold}"
                )]
 
     # Add custom legend

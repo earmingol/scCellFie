@@ -94,7 +94,7 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
 
             # Select cells for this pseudo-bulk
             selected_cells = rng.choice(  # Using rng instead of np.random
-                list(ct_cells),
+                sorted(ct_cells),  # set order varies across Python runs (hash seed); sort so random_seed is reproducible
                 size=min(cells_per_bulk, len(ct_cells)),  # Ensure we don't try to select more cells than available
                 replace=False #len(ct_indices) < cells_per_bulk
             )
@@ -107,10 +107,10 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
                 continuous_values[bulk_id] = adata.obs.loc[selected_cells, continuous_key].mean()
 
     # Create pseudo-bulk data
-    adata.obs['pseudobulk_id'] = pseudobulk_ids
+    assigned = ~pseudobulk_ids.isna()
     pseudobulk_data = agg_expression_cells(
-        adata[~pseudobulk_ids.isna()],  # Only use cells that were assigned to pseudobulks
-        groupby='pseudobulk_id',
+        adata[assigned.values],  # Only use cells that were assigned to pseudobulks
+        groupby=pseudobulk_ids[assigned],  # passed directly so the caller's obs is not modified
         layer=layer,
         gene_symbols=genes,
         agg_func=agg_func,
@@ -247,7 +247,11 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         adata_use = adata
 
     # Get the expression matrix
-    if use_raw and adata_use.raw is not None:
+    if use_pseudobulk:
+        # Pseudobulk X already holds the aggregated `layer`/raw values; it has no layers or raw
+        matrix = adata_use.X
+        var_names = adata_use.var_names
+    elif use_raw and adata_use.raw is not None:
         matrix = adata_use.raw.X
         var_names = adata_use.raw.var_names
     else:
@@ -259,10 +263,12 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
 
     # Filter and order cell types
     preserve_order = False
+    obs_use = adata_use.obs
     if cell_type_order is not None:
         cell_filter = adata_use.obs[cell_type_key].isin(cell_type_order)
         cell_filter = np.asarray(cell_filter, dtype=bool)
         matrix = matrix[cell_filter, :]
+        obs_use = adata_use.obs[cell_filter]  # keep continuous values aligned with the filtered matrix
         cell_types_series = adata_use.obs[cell_type_key][cell_filter]
         cell_type_order = pd.Categorical(cell_types_series, categories=cell_type_order, ordered=True)
         preserve_order = True
@@ -273,7 +279,7 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
     # Initialize le here so it's always defined
     le = None
     if continuous_key is not None:
-        X = adata_use.obs[continuous_key].rank(method='min').astype(int).values.reshape(-1, 1)
+        X = obs_use[continuous_key].rank(method='min').astype(int).values.reshape(-1, 1)
     elif preserve_order:
         X = cell_type_order.codes.reshape(-1, 1)
     else:

@@ -633,3 +633,25 @@ def test_get_adata_gene_expression_layer_priority(adata):
                                       [100, 110, 120]])
     expression = get_adata_gene_expression(adata, 'gene1', layer='test', use_raw=True)
     assert np.allclose(expression, [10, 40, 70, 100])
+
+def test_transfer_variables_aligns_by_obs_names():
+    target = create_controlled_adata()
+    source = target[::-1].copy()  # same cells, reversed order
+    source.var_names = [f'src_{g}' for g in source.var_names]
+    var = source.var_names[0]
+    out = transfer_variables(target, source, var_names=[var])
+    got = out[:, var].X
+    got = got.toarray() if issparse(got) else np.asarray(got)
+    exp = source[target.obs_names, var].X
+    exp = exp.toarray() if issparse(exp) else np.asarray(exp)
+    np.testing.assert_allclose(got, exp)
+
+
+def test_transfer_variables_target_with_varm():
+    target = create_controlled_adata()
+    target.varm['PCs'] = np.ones((target.n_vars, 2))
+    source = target.copy()
+    source.var_names = [f'src_{g}' for g in source.var_names]
+    out = transfer_variables(target, source, var_names=[source.var_names[0]])
+    assert out.varm['PCs'].shape == (target.n_vars + 1, 2)
+    assert np.all(out.varm['PCs'][-1] == 0)

@@ -2,7 +2,9 @@
 Reader for 10x Visium and VisiumHD (segmented) bundles.
 
 Standard Visium and VisiumHD-bins layouts are delegated to
-:func:`scanpy.read_visium`. The VisiumHD-segmented layout
+:func:`scanpy.read_visium`, except VisiumHD bins that only ship
+``spatial/tissue_positions.parquet`` (which scanpy cannot read); those
+are read directly. The VisiumHD-segmented layout
 (``cell_segmentations.geojson`` + ``filtered_feature_bc_matrix.h5``)
 has a custom branch that derives centroids and per-cell areas from
 the cell polygons, optionally folds in nucleus areas, and stores
@@ -31,23 +33,8 @@ def _detect_hd_layout(path: Path) -> str:
     return "standard"
 
 
-def _read_visium_segmented(
-    path: Path,
-    count_file: str,
-    library_id: Optional[str],
-    source_image_path: Optional[Union[str, Path]],
-    genome: Optional[str],
-    load_images: bool,
-) -> AnnData:
-    try:
-        import geopandas as gpd
-    except ImportError as e:
-        raise ImportError(
-            "Reading VisiumHD-segmented bundles requires geopandas. "
-            "Install via: pip install geopandas shapely"
-        ) from e
-
-    adata = read_10x_h5(path / count_file, genome=genome)
+def _attach_spatial_metadata(adata, path, count_file, library_id, load_images):
+    """Fill adata.uns['spatial'][library_id] (images, scalefactors, metadata) as scanpy.read_visium does."""
     adata.uns["spatial"] = {}
 
     with File(path / count_file, mode="r") as f:
@@ -82,6 +69,54 @@ def _read_visium_segmented(
         for k in ("chemistry_description", "software_version")
         if k in attrs
     }
+    return library_id
+
+
+def _read_visium_bins_parquet(
+    path: Path,
+    count_file: str,
+    library_id: Optional[str],
+    source_image_path: Optional[Union[str, Path]],
+    genome: Optional[str],
+    load_images: bool,
+) -> AnnData:
+    """VisiumHD binned output ships tissue_positions.parquet, which scanpy.read_visium can't read."""
+    adata = read_10x_h5(path / count_file, genome=genome)
+    library_id = _attach_spatial_metadata(adata, path, count_file, library_id, load_images)
+
+    positions = pd.read_parquet(path / "spatial" / "tissue_positions.parquet").set_index("barcode")
+    adata.obs = adata.obs.join(positions, how="left")
+    # Same column order as scanpy.read_visium
+    adata.obsm["spatial"] = adata.obs[["pxl_row_in_fullres", "pxl_col_in_fullres"]].to_numpy()
+    adata.obsm["X_spatial"] = adata.obsm["spatial"].copy()
+    adata.obs.drop(columns=["pxl_row_in_fullres", "pxl_col_in_fullres"], inplace=True)
+
+    metadata = adata.uns["spatial"][library_id]["metadata"]
+    if source_image_path is not None:
+        metadata["source_image_path"] = str(Path(source_image_path).resolve())
+    metadata["visium_hd"] = True
+    metadata["hd_layout"] = "bins"
+    return adata
+
+
+def _read_visium_segmented(
+    path: Path,
+    count_file: str,
+    library_id: Optional[str],
+    source_image_path: Optional[Union[str, Path]],
+    genome: Optional[str],
+    load_images: bool,
+) -> AnnData:
+    try:
+        import geopandas as gpd
+    except ImportError as e:
+        raise ImportError(
+            "Reading VisiumHD-segmented bundles requires geopandas. "
+            "Install via: pip install geopandas shapely"
+        ) from e
+
+    adata = read_10x_h5(path / count_file, genome=genome)
+    library_id = _attach_spatial_metadata(adata, path, count_file, library_id, load_images)
 
     geojson_path = path / "cell_segmentations.geojson"
     if not geojson_path.exists():
@@ -167,7 +202,9 @@ def read_visium(
     Read a 10x Visium / VisiumHD bundle into an AnnData.
 
     Standard Visium and VisiumHD-bins layouts delegate to
-    :func:`scanpy.read_visium`. The VisiumHD-segmented layout (presence
+    :func:`scanpy.read_visium`; VisiumHD bins with only
+    ``spatial/tissue_positions.parquet`` are read directly, since scanpy
+    only reads the CSV positions files. The VisiumHD-segmented layout (presence
     of ``cell_segmentations.geojson``) is handled by a custom branch
     that derives centroids and per-cell areas from the polygons,
     optionally merges nucleus areas from
@@ -224,6 +261,16 @@ def read_visium(
 
     if layout == "segmented":
         return _read_visium_segmented(
+            path=path,
+            count_file=count_file,
+            library_id=library_id,
+            source_image_path=source_image_path,
+            genome=genome,
+            load_images=load_images,
+        )
+
+    if layout == "bins" and not (path / "spatial" / "tissue_positions.csv").exists():
+        return _read_visium_bins_parquet(
             path=path,
             count_file=count_file,
             library_id=library_id,

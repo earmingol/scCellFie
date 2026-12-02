@@ -64,6 +64,7 @@ def compute_dataset_completeness(
     metric="fraction_zeroed",
     threshold=1.0,
     disable_pbar=True,
+    organism="human",
 ):
     """
     Evaluate dataset completeness relative to a metabolic task database, at both
@@ -106,6 +107,10 @@ def compute_dataset_completeness(
         Forwarded to internal `compute_gene_ablation_impact` calls when impacts are
         computed here.
 
+    organism : str, optional (default: 'human')
+        Selects the `CORRECT_GENES` renames applied to `adata.var_names` before matching
+        them to database genes (e.g. `MT-CO3` -> `COX3`), as in `preprocess_inputs`.
+
     Returns
     -------
     dict
@@ -116,7 +121,7 @@ def compute_dataset_completeness(
     """
     gpr_parsed, genes_per_reaction = _ensure_gpr_parsed_and_genes(gpr_source)
     all_db_genes = set().union(*genes_per_reaction.values())
-    genes_present_in_adata = set(adata.var_names)
+    genes_present_in_adata = set(_var_index(adata, organism))
 
     # --- ablation impact at task level ---
     if ablation_impact is None:
@@ -282,20 +287,33 @@ def compute_dataset_completeness(
 # ---------------- per-cell ----------------
 
 
-def _zero_mask(adata, gene_subset, layer=None):
+def _var_index(adata, organism="human"):
+    """Map DB gene name -> adata column, applying CORRECT_GENES renames (as preprocess_inputs does)."""
+    from sccellfie.preprocessing.prepare_inputs import CORRECT_GENES
+
+    rename_map = CORRECT_GENES.get(organism, {})
+    var_idx = {}
+    for i, g in enumerate(adata.var_names):
+        var_idx.setdefault(rename_map.get(g, g), i)  # first occurrence wins
+    return var_idx
+
+
+def _zero_mask(adata, gene_subset, layer=None, var_idx=None):
     """(n_cells, n_selected_genes) float matrix where entry is 1.0 iff expression == 0."""
-    genes_in_adata = [g for g in gene_subset if g in adata.var_names]
+    if var_idx is None:
+        var_idx = _var_index(adata)
+    genes_in_adata = [g for g in gene_subset if g in var_idx]
     if not genes_in_adata:
         return genes_in_adata, np.zeros((adata.n_obs, 0))
-    sub = adata[:, genes_in_adata]
-    X = sub.layers[layer] if layer is not None else sub.X
+    cols = [var_idx[g] for g in genes_in_adata]
+    X = (adata.layers[layer] if layer is not None else adata.X)[:, cols]
     if issparse(X):
         X = X.toarray()
     return genes_in_adata, (X == 0).astype(float)
 
 
 def _per_cell_task_impact(
-    adata, task, scope_set, impact_df, genes_present_in_adata, layer
+    adata, task, scope_set, impact_df, genes_present_in_adata, layer, var_idx=None
 ):
     """
     Impact-weighted per-cell shortfall for a single (task, scope).
@@ -327,7 +345,7 @@ def _per_cell_task_impact(
     if not in_adata:
         return np.full(adata.n_obs, dataset_absent_impact)
 
-    _, zero_mat = _zero_mask(adata, in_adata, layer=layer)
+    _, zero_mat = _zero_mask(adata, in_adata, layer=layer, var_idx=var_idx)
     impact_vec = impact_df.loc[in_adata, task].values.astype(float)
     cell_zero_impact = zero_mat @ impact_vec
     return cell_zero_impact + dataset_absent_impact
@@ -345,6 +363,7 @@ def compute_cell_completeness(
     obs_key_prefix="completeness_",
     return_matrix=False,
     disable_pbar=True,
+    organism="human",
 ):
     """
     Per-cell completeness relative to the metabolic-task database, at both essential-gene
@@ -391,6 +410,10 @@ def compute_cell_completeness(
         Forwarded to internal `compute_gene_ablation_impact` call when impact is
         computed here.
 
+    organism : str, optional (default: 'human')
+        Selects the `CORRECT_GENES` renames applied to `adata.var_names` before matching
+        them to database genes (e.g. `MT-CO3` -> `COX3`), as in `preprocess_inputs`.
+
     Returns
     -------
     dict
@@ -399,7 +422,8 @@ def compute_cell_completeness(
         - 'matrix_all'       : DataFrame(cells x tasks) or None
     """
     gpr_parsed, genes_per_reaction = _ensure_gpr_parsed_and_genes(gpr_source)
-    genes_present_in_adata = set(adata.var_names)
+    var_idx = _var_index(adata, organism)
+    genes_present_in_adata = set(var_idx)
 
     if ablation_impact is None:
         ablation_impact = compute_gene_ablation_impact(
@@ -420,10 +444,10 @@ def compute_cell_completeness(
         ess_genes = set(essential_per_task.get(task, []))
 
         total_ess = _per_cell_task_impact(
-            adata, task, ess_genes, task_rel, genes_present_in_adata, layer
+            adata, task, ess_genes, task_rel, genes_present_in_adata, layer, var_idx
         )
         total_all = _per_cell_task_impact(
-            adata, task, all_genes, task_rel, genes_present_in_adata, layer
+            adata, task, all_genes, task_rel, genes_present_in_adata, layer, var_idx
         )
 
         matrix_ess[:, j] = 1.0 - np.clip(total_ess, 0.0, 1.0)
@@ -467,6 +491,7 @@ def generate_completeness_report(
     obs_key_prefix="completeness_",
     return_matrix=False,
     disable_pbar=True,
+    organism="human",
 ):
     """
     Run both `compute_dataset_completeness` and `compute_cell_completeness` in one call
@@ -488,6 +513,7 @@ def generate_completeness_report(
         metric=metric,
         threshold=threshold,
         disable_pbar=disable_pbar,
+        organism=organism,
     )
     cell = compute_cell_completeness(
         adata,
@@ -501,5 +527,6 @@ def generate_completeness_report(
         obs_key_prefix=obs_key_prefix,
         return_matrix=return_matrix,
         disable_pbar=disable_pbar,
+        organism=organism,
     )
     return {"dataset": dataset, "cell": cell}

@@ -198,22 +198,18 @@ def sccellfie_to_tensor(preprocessed_db,
         valid_mask = context_adata.obs[celltype_key].isin(valid_celltypes)
         context_adata = context_adata[valid_mask, :].copy()
 
-        # Aggregate using scCellFie function
-        try:
-            agg_data = agg_expression_cells(
-                adata=context_adata,
-                groupby=celltype_key,
-                layer=layer,
-                gene_symbols=gene_symbols,
-                agg_func=agg_func,
-                top_percent=top_percent,
-                exclude_zeros=exclude_zeros,
-                use_raw=use_raw,
-                threshold=threshold
-            )
-        except Exception as e:
-            print(f"Error aggregating context {context}: {e}")
-            continue
+        # Aggregate using scCellFie function (errors propagate: a silent skip would leave fill_value)
+        agg_data = agg_expression_cells(
+            adata=context_adata,
+            groupby=celltype_key,
+            layer=layer,
+            gene_symbols=gene_symbols,
+            agg_func=agg_func,
+            top_percent=top_percent,
+            exclude_zeros=exclude_zeros,
+            use_raw=use_raw,
+            threshold=threshold
+        )
 
         context_data[context] = agg_data
         all_celltypes.update(agg_data.index.tolist())

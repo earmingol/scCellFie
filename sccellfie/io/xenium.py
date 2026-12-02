@@ -33,8 +33,9 @@ def _attach_clusters(
         if verbose:
             print(f"Note: no overlap between obs_names and {cluster_path.name}")
         return
-    clusters = clusters.loc[obs_names, :]
-    adata.obs["cluster"] = pd.Categorical(clusters["Cluster"].astype(str))
+    # Align to every cell; cells absent from clusters.csv get NaN
+    labels = clusters["Cluster"].astype(str).reindex(adata.obs_names)  # str first: reindex NaNs would make ints float
+    adata.obs["cluster"] = pd.Categorical(labels)
 
     def _safe_sort_key(x):
         try:

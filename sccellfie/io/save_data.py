@@ -37,38 +37,39 @@ def save_adata(adata, output_directory, filename, spatial_network_key='spatial_n
     """
     # Check folder path
     Path(output_directory).mkdir(parents=True, exist_ok=True)
-    if spatial_network_key in adata.uns.keys():
-        if isinstance(adata.uns[spatial_network_key]['graph'], nx.Graph):
-            adata.uns[spatial_network_key]['graph'] = nx.to_pandas_adjacency(adata.uns[spatial_network_key]['graph'])
-            warn = f"adata.uns['{spatial_network_key}']['graph'] was converted from a networkx.Graph object to a pandas adjacency matrix to be saved with the AnnData object."
-            warnings.warn(warn)
 
     adata_filename = f'{output_directory}/{filename}.h5ad'
-    adata.write_h5ad(adata_filename)
+    _write_h5ad(adata, adata_filename, spatial_network_key, 'adata')
     if verbose: print(f'{adata_filename} was correctly saved')
 
     if hasattr(adata, 'reactions'):
-        if spatial_network_key in adata.reactions.uns.keys():
-            if isinstance(adata.reactions.uns[spatial_network_key]['graph'], nx.Graph):
-                adata.reactions.uns[spatial_network_key]['graph'] = nx.to_pandas_adjacency(adata.reactions.uns[spatial_network_key]['graph'])
-                warn = f"adata.reactions.uns['{spatial_network_key}']['graph'] was converted from a networkx.Graph object to a pandas adjacency matrix to be saved with the AnnData object."
-                warnings.warn(warn)
         reaction_filename = f'{output_directory}/{filename}_reactions.h5ad'
-        adata.reactions.write_h5ad(reaction_filename)
+        _write_h5ad(adata.reactions, reaction_filename, spatial_network_key, 'adata.reactions')
         if verbose: print(f'{reaction_filename} was correctly saved')
     else:
         warnings.warn('No adata.reactions found. Skipping saving reactions.')
     if hasattr(adata, 'metabolic_tasks'):
-        if spatial_network_key in adata.metabolic_tasks.uns.keys():
-            if isinstance(adata.metabolic_tasks.uns[spatial_network_key]['graph'], nx.Graph):
-                adata.metabolic_tasks.uns[spatial_network_key]['graph'] = nx.to_pandas_adjacency(adata.metabolic_tasks.uns[spatial_network_key]['graph'])
-                warn = f"adata.metabolic_tasks.uns['{spatial_network_key}']['graph'] was converted from a networkx.Graph object to a pandas adjacency matrix to be saved with the AnnData object."
-                warnings.warn(warn)
         mt_filename = f'{output_directory}/{filename}_metabolic_tasks.h5ad'
-        adata.metabolic_tasks.write_h5ad(mt_filename)
+        _write_h5ad(adata.metabolic_tasks, mt_filename, spatial_network_key, 'adata.metabolic_tasks')
         if verbose: print(f'{mt_filename} was correctly saved')
     else:
         warnings.warn('No adata.metabolic_tasks found. Skipping saving metabolic_tasks.')
+
+
+def _write_h5ad(adata, path, spatial_network_key, label):
+    """Write adata to h5ad, storing a networkx graph in uns as an adjacency DataFrame only in the file."""
+    network = adata.uns.get(spatial_network_key)
+    graph = network.get('graph') if isinstance(network, dict) else None
+    if not isinstance(graph, nx.Graph):
+        adata.write_h5ad(path)
+        return
+    warnings.warn(f"{label}.uns['{spatial_network_key}']['graph'] is saved as a pandas adjacency matrix "
+                  f"(networkx.Graph objects can't be written to h5ad); load_adata converts it back.")
+    network['graph'] = nx.to_pandas_adjacency(graph)
+    try:
+        adata.write_h5ad(path)
+    finally:
+        network['graph'] = graph  # the caller's object keeps its networkx.Graph
 
 
 def save_result_summary(results_dict, output_directory, prefix=''):

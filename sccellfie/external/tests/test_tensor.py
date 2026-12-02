@@ -299,3 +299,9 @@ def test_sccellfie_to_tensor_gene_symbols_edge_cases(mock_preprocessed_db):
     # Should only include existing features
     assert tensor_args['tensor'].shape[2] == 2
     assert set(tensor_args['order_names'][2]) == {'task1', 'task2'}
+
+def test_sccellfie_to_tensor_raises_on_aggregation_error(mock_preprocessed_db):
+    # fraction_above without a threshold must raise, not return an all-NaN tensor
+    with pytest.raises(ValueError):
+        sccellfie_to_tensor(mock_preprocessed_db, sample_key='sample', celltype_key='celltype',
+                            agg_func='fraction_above', threshold=None)

@@ -292,34 +292,32 @@ def test_chunk_size_gene_subset():
 
 
 def _adata_with_empty_group():
-    """Controlled AnnData whose numeric group column has a NaN. `unique()` yields
-    that NaN as a 'group', but `grouped == nan` matches no rows, so it becomes an
-    empty (n_cells == 0) group."""
+    """Controlled AnnData whose numeric group column has a NaN (an unlabelled cell)."""
     adata = create_controlled_adata()
     adata.obs['gnum'] = np.array([0.0, 0.0, 1.0, np.nan])
     return adata
 
 
 def test_agg_empty_group_sparse_fraction_above():
-    """Empty group via the sparse fraction_above fast path -> NaN column (line 143)."""
+    """Unlabelled (NaN) cells are skipped on the sparse fraction_above fast path."""
     adata = _adata_with_empty_group()
     assert sparse.issparse(adata.X)  # ensure the sparse fast path is exercised
 
     result = agg_expression_cells(adata, 'gnum', agg_func='fraction_above', threshold=1)
 
-    # The NaN group has no cells -> all-NaN row; real groups are finite.
-    assert np.isnan(result.loc[np.nan].values).all()
-    assert np.isfinite(result.loc[0.0].values).all()
+    # No spurious NaN group; real groups are finite.
+    assert list(result.index) == [0.0, 1.0]
+    assert np.isfinite(result.values).all()
 
 
 def test_agg_empty_group_dense_fallback():
-    """Empty group via the densifying fallback (median) -> NaN column (lines 152-154)."""
+    """Unlabelled (NaN) cells are skipped on the densifying fallback (median)."""
     adata = _adata_with_empty_group()
 
     result = agg_expression_cells(adata, 'gnum', agg_func='median')
 
-    assert np.isnan(result.loc[np.nan].values).all()
-    assert np.isfinite(result.loc[0.0].values).all()
+    assert list(result.index) == [0.0, 1.0]
+    assert np.isfinite(result.values).all()
 
 
 def test_agg_dtype_cast():
@@ -354,3 +352,11 @@ def test_fraction_above_threshold_function():
     result = fraction_above_threshold(test_data, axis=1, threshold=5)
     expected = np.array([0.0, 1 / 3, 1.0])  # fraction of values > 5 in each row
     np.testing.assert_array_almost_equal(result, expected)
+
+def test_agg_expression_cells_skips_nan_groups():
+    adata = create_controlled_adata()
+    labels = pd.Series(['A'] * adata.n_obs, index=adata.obs_names, dtype=object)
+    labels.iloc[0] = np.nan
+    adata.obs['grp'] = labels.values
+    out = agg_expression_cells(adata, groupby='grp', agg_func='mean')
+    assert list(out.index) == ['A']

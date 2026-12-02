@@ -76,7 +76,8 @@ def _process_de_analysis(adata, condition_key, condition1, condition2, var_names
     sc.tl.rank_genes_groups(
         adata, groupby=condition_key,
         groups=[condition2], reference=condition1,
-        method='wilcoxon', key_added=f"wilcoxon_{ct}"
+        method='wilcoxon', key_added=f"wilcoxon_{ct}",
+        use_raw=False  # same matrix (.X) as log2FC / Cohen's d / medians below
     )
 
     # Get results
@@ -99,9 +100,7 @@ def _process_de_analysis(adata, condition_key, condition1, condition2, var_names
             group2 = group2.flatten()
 
         # Calculate log2 fold change
-        mean1, mean2 = np.mean(group1), np.mean(group2)
-        fold_change = mean2 / mean1 if mean1 != 0 else 300
-        log2_fold_change = np.log2(fold_change) if fold_change > 0 else 0.
+        log2_fold_change = _log2fc(np.mean(group1), np.mean(group2))
 
         results.append({
             'cell_type': ct,
@@ -119,6 +118,18 @@ def _process_de_analysis(adata, condition_key, condition1, condition2, var_names
             'median_diff': np.median(group2) - np.median(group1)
         })
     return results
+
+
+def _log2fc(mean1, mean2, cap=300):
+    """log2(mean2 / mean1), capped at +/-log2(cap) when one mean is zero; 0 when both are zero."""
+    if mean1 == 0 and mean2 == 0:
+        return 0.
+    if mean1 == 0:
+        return np.log2(cap)
+    if mean2 == 0:
+        return -np.log2(cap)
+    fold_change = mean2 / mean1
+    return np.log2(fold_change) if fold_change > 0 else 0.
 
 
 def scanpy_differential_analysis(adata, cell_type, cell_type_key, condition_key, condition_pairs=None, var_names=None,
@@ -141,7 +152,8 @@ def scanpy_differential_analysis(adata, cell_type, cell_type_key, condition_key,
         The column name in adata.obs containing the condition information.
 
     condition_pairs : list of tuples, optional (default: None)
-        The pairs of conditions to compare. If None, all pairs of conditions are compared.
+        The pairs of conditions to compare, applied identically to every cell type. If None,
+        all pairs of conditions present in the dataset are compared.
 
     var_names : list of str, optional (default: None)
         The list of variable names (e.g. genes) to perform the differential expression
@@ -191,10 +203,12 @@ def scanpy_differential_analysis(adata, cell_type, cell_type_key, condition_key,
     else:
         cell_types = [cell_type]
 
+    # Same comparisons for every cell type: all pairs across the whole dataset unless given
+    if condition_pairs is None:
+        condition_pairs = list(combinations(adata.obs[condition_key].dropna().unique(), 2))
+
     all_results = []
-    total_combinations = len(cell_types) * (
-        len(condition_pairs) if condition_pairs else len(list(combinations(adata.obs[condition_key].unique(), 2)))
-    )
+    total_combinations = len(cell_types) * len(condition_pairs)
 
     with tqdm(total=total_combinations, desc="Processing DE analysis") as pbar:
         for ct in cell_types:
@@ -203,11 +217,6 @@ def scanpy_differential_analysis(adata, cell_type, cell_type_key, condition_key,
 
             if var_names is None:
                 var_names = adata_subset.var_names.tolist()
-
-            # If condition_pairs is None, compare all pairs of conditions
-            if condition_pairs is None:
-                unique_conditions = adata_subset.obs[condition_key].unique()
-                condition_pairs = list(combinations(unique_conditions, 2))
 
             for condition1, condition2 in condition_pairs:
                 n1 = np.sum(adata_subset.obs[condition_key] == condition1)
@@ -225,8 +234,8 @@ def scanpy_differential_analysis(adata, cell_type, cell_type_key, condition_key,
                     for i in range(n_iterations):
                         rng = np.random.RandomState(
                             random_state + i) if random_state is not None else np.random.RandomState()
-                        idx1 = rng.choice(np.where(adata_subset.obs[condition_key] == condition1)[0], n_small)
-                        idx2 = rng.choice(np.where(adata_subset.obs[condition_key] == condition2)[0], n_small)
+                        idx1 = rng.choice(np.where(adata_subset.obs[condition_key] == condition1)[0], n_small, replace=False)
+                        idx2 = rng.choice(np.where(adata_subset.obs[condition_key] == condition2)[0], n_small, replace=False)
 
                         temp_adata = adata_subset[np.concatenate([idx1, idx2])]  # .copy()
                         results = _process_de_analysis(temp_adata, condition_key, condition1, condition2, var_names, ct)
@@ -354,9 +363,7 @@ def pairwise_differential_analysis(adata, groupby, var_names=None, order=None, a
                 statistic, pvalue = ranksums(values2, values1, alternative=alternative)
 
                 # Calculate log2 fold change
-                mean1, mean2 = np.mean(values1), np.mean(values2)
-                fold_change = mean2 / mean1 if mean1 != 0 else 300
-                log2_fold_change = np.log2(fold_change) if fold_change > 0 else 0.
+                log2_fold_change = _log2fc(np.mean(values1), np.mean(values2))
 
                 # Store results
                 results_list.append({

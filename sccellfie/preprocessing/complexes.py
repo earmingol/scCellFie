@@ -3,6 +3,8 @@ import pandas as pd
 import scanpy as sc
 from scipy.sparse import issparse, csr_matrix, hstack
 
+from sccellfie.preprocessing.adata_utils import _pad_varm
+
 
 COMPLEX_AGG_METHODS = {
     'min': lambda x, axis: np.min(x, axis=axis),
@@ -55,7 +57,9 @@ def add_complexes_to_adata(adata, complexes, agg_method='min', layer=None, copy=
             - 'gmean' : Geometric mean expression.
 
     layer : str, optional
-        Layer to read subunit expression from. If None, uses adata.X.
+        Layer whose complex columns are aggregated from that layer's own subunit values;
+        other layers are zero-filled. The new columns in adata.X are always aggregated
+        from adata.X. If None, every layer is zero-filled.
 
     copy : bool, default=False
         If True, return a modified copy. If False, modify adata in place
@@ -101,12 +105,9 @@ def add_complexes_to_adata(adata, complexes, agg_method='min', layer=None, copy=
     if copy:
         adata = adata.copy()
 
-    # Select expression source
-    if layer is not None:
-        X = adata.layers[layer]
-    else:
-        X = adata.X
-
+    # Complex columns appended to .X are aggregated from .X itself (the source layer, if any,
+    # gets its own aggregation below), so .X never mixes scales
+    X = adata.X
     is_sparse = issparse(X)
 
     # Compute all complex columns
@@ -186,7 +187,7 @@ def add_complexes_to_adata(adata, complexes, agg_method='min', layer=None, copy=
     # Preserve obs with categorical dtypes
     new_obs = adata.obs.copy()
     for col in new_obs.columns:
-        if pd.api.types.is_categorical_dtype(adata.obs[col]):
+        if isinstance(adata.obs[col].dtype, pd.CategoricalDtype):  # is_categorical_dtype is removed in pandas 3
             new_obs[col] = new_obs[col].astype('category')
             if hasattr(adata.obs[col].cat, 'ordered') and adata.obs[col].cat.ordered:
                 new_obs[col] = new_obs[col].cat.reorder_categories(adata.obs[col].cat.categories)
@@ -203,8 +204,12 @@ def add_complexes_to_adata(adata, complexes, agg_method='min', layer=None, copy=
         uns=adata.uns.copy() if adata.uns else None,
         obsm=new_obsm,
         obsp=new_obsp,
+        varm=_pad_varm(adata.varm, len(complex_names)) if adata.varm is not None else None,
         layers=new_layers if new_layers else None,
     )
+    # .raw is independent of .var, so it is carried over unchanged
+    if adata.raw is not None:
+        adata_new.raw = adata.raw.to_adata()
 
     if copy:
         return adata_new

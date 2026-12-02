@@ -59,9 +59,11 @@ def compute_gene_scores(adata, thresholds, use_raw=False, layer='gene_scores'):
     -----
     This score is computed as previously indicated in the CellFie paper (https://doi.org/10.1016/j.crmeth.2021.100040).
     """
-    genes = [g for g in thresholds.index if g in adata.var_names]
+    # adata order, not thresholds order: compute_reaction_activity pairs layer columns with adata.var_names
+    has_thr = adata.var_names.isin(thresholds.index)
+    genes = adata.var_names[has_thr]
     if use_raw:
-        X = adata[:, genes].raw.X
+        X = adata.raw[:, genes].X  # adata[:, genes].raw would keep all raw genes
     else:
         X = adata[:, genes].X
 
@@ -70,7 +72,9 @@ def compute_gene_scores(adata, thresholds, use_raw=False, layer='gene_scores'):
 
     _thresholds = thresholds.loc[genes, thresholds.columns[:1]] # Use only first column, to avoid issues
 
-    gene_scores = gene_score(X, _thresholds.values.T)
+    # Layer must span all var_names; genes without a threshold score 0 (as missing genes in GPRs)
+    gene_scores = np.zeros((adata.n_obs, adata.n_vars))
+    gene_scores[:, has_thr] = gene_score(X, _thresholds.values.T)
     adata.layers[layer] = gene_scores
 
 

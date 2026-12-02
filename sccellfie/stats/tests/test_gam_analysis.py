@@ -160,3 +160,27 @@ def test_gam_model_with_options(use_pseudobulk):
         assert 'pseudobulk_assignments' in gam_results
     else:
         assert 'cell_type_encoder' in gam_results
+
+def test_generate_pseudobulks_does_not_modify_obs():
+    adata = create_random_adata(n_obs=100, n_vars=10, n_clusters=2)
+    cols = list(adata.obs.columns)
+    generate_pseudobulks(adata, cell_type_key='cluster', n_pseudobulks=2, cells_per_bulk=20, random_seed=0)
+    assert list(adata.obs.columns) == cols
+
+
+def test_fit_gam_continuous_with_cell_type_order():
+    pytest.importorskip("pygam")
+    adata = create_random_adata(n_obs=100, n_vars=3, n_clusters=3)
+    adata.obs['time'] = np.arange(adata.n_obs, dtype=float)
+    order = sorted(adata.obs['cluster'].unique())[:2]  # filter out one cell type
+    res = fit_gam_model(adata, cell_type_key='cluster', cell_type_order=order, continuous_key='time')
+    assert len(res['models']) == adata.n_vars
+
+
+def test_fit_gam_pseudobulk_with_layer():
+    pytest.importorskip("pygam")
+    adata = create_random_adata(n_obs=100, n_vars=3, n_clusters=2)
+    adata.layers['l'] = adata.X.copy()
+    res = fit_gam_model(adata, cell_type_key='cluster', use_pseudobulk=True, n_pseudobulks=3,
+                        cells_per_bulk=10, layer='l')
+    assert len(res['models']) == adata.n_vars

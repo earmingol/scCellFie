@@ -210,3 +210,53 @@ def test_compute_neighbors_pipeline_existing_umap(mock_adata):
     original_umap = mock_adata.obsm['X_umap'].copy()
     compute_neighbors_pipeline(mock_adata, batch_key=None)
     assert np.allclose(mock_adata.obsm['X_umap'], original_umap)
+
+def test_run_sccellfie_pipeline_rerun_keeps_raw_counts(random_adata_with_neighbors, sccellfie_db, tmp_path):
+    raw = random_adata_with_neighbors.X.copy()
+    kwargs = dict(organism='human', sccellfie_data_folder=None, sccellfie_db=sccellfie_db,
+                  n_counts_col='total_counts', process_by_group=False, groupby=None, neighbors_key='neighbors',
+                  n_neighbors=10, batch_key=None, threshold_key='global', smooth_cells=False, alpha=0.33,
+                  chunk_size=5000, disable_pbar=True, save_folder=str(tmp_path), save_filename='test_output',
+                  verbose=False)
+    run_sccellfie_pipeline(adata=random_adata_with_neighbors, **kwargs)
+    run_sccellfie_pipeline(adata=random_adata_with_neighbors, **kwargs)
+    counts = random_adata_with_neighbors.layers['counts']
+    counts = counts.toarray() if hasattr(counts, 'toarray') else counts
+    raw = raw.toarray() if hasattr(raw, 'toarray') else raw
+    np.testing.assert_allclose(counts, raw)
+
+
+def _pipeline_kwargs(sccellfie_db, tmp_path, **over):
+    kw = dict(organism='human', sccellfie_data_folder=None, sccellfie_db=sccellfie_db,
+              n_counts_col='total_counts', neighbors_key='neighbors', n_neighbors=10, batch_key=None,
+              threshold_key='global', smooth_cells=False, alpha=0.33, chunk_size=5000, disable_pbar=True,
+              save_folder=str(tmp_path), save_filename='out', verbose=False)
+    kw.update(over)
+    return kw
+
+
+def test_run_sccellfie_pipeline_by_group_int_labels_unused_categories(random_adata_with_neighbors, sccellfie_db,
+                                                                      tmp_path):
+    adata = random_adata_with_neighbors
+    adata.obs['grp'] = pd.Categorical(np.tile([1, 2], adata.n_obs // 2), categories=[1, 2, 3])  # 3 unused
+    run_sccellfie_pipeline(adata=adata, process_by_group=True, groupby='grp',
+                           **_pipeline_kwargs(sccellfie_db, tmp_path))
+    assert (tmp_path / 'out_1.h5ad').exists() and (tmp_path / 'out_2.h5ad').exists()
+    assert not (tmp_path / 'out_3.h5ad').exists()
+
+
+def test_run_sccellfie_pipeline_by_group_backed(random_adata_with_neighbors, sccellfie_db, tmp_path):
+    import anndata as ad
+    adata = random_adata_with_neighbors
+    adata.obs['grp'] = np.tile(['A', 'B'], adata.n_obs // 2)
+    adata.write_h5ad(tmp_path / 'in.h5ad')
+    backed = ad.read_h5ad(tmp_path / 'in.h5ad', backed='r')
+    run_sccellfie_pipeline(adata=backed, process_by_group=True, groupby='grp',
+                           **_pipeline_kwargs(sccellfie_db, tmp_path))
+    assert (tmp_path / 'out_A.h5ad').exists() and (tmp_path / 'out_B.h5ad').exists()
+
+
+def test_compute_neighbors_pipeline_custom_key(mock_adata):
+    compute_neighbors_pipeline(mock_adata, batch_key=None, n_neighbors=5, neighbors_key='my_nn')
+    assert 'my_nn' in mock_adata.uns
+    assert mock_adata.uns['my_nn']['connectivities_key'] in mock_adata.obsp

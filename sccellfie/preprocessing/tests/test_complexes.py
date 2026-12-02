@@ -368,3 +368,25 @@ def test_prepare_var_pairs_sorts_subunits(adata_fixture):
 
     # Sorted: gene1&gene2 regardless of input order
     assert normalized == [('gene1&gene2', 'gene3')]
+
+
+def test_add_complexes_X_column_aggregated_from_X_with_layer():
+    adata = create_controlled_adata()
+    X = adata.X.toarray() if issparse(adata.X) else np.asarray(adata.X)
+    adata.layers['scaled'] = X * 10  # dense layer; X may be sparse
+    g1, g2 = adata.var_names[:2]
+    add_complexes_to_adata(adata, {'cx': [g1, g2]}, agg_method='min', layer='scaled')
+    newX = adata[:, 'cx'].X
+    newX = newX.toarray() if issparse(newX) else np.asarray(newX)
+    np.testing.assert_allclose(newX.ravel(), X[:, :2].min(axis=1))
+    np.testing.assert_allclose(np.asarray(adata[:, 'cx'].layers['scaled']).ravel(), X[:, :2].min(axis=1) * 10)
+
+
+def test_add_complexes_keeps_raw_and_varm():
+    adata = create_controlled_adata()
+    adata.raw = adata.copy()
+    adata.varm['PCs'] = np.ones((adata.n_vars, 2))
+    g1, g2 = adata.var_names[:2]
+    add_complexes_to_adata(adata, {'cx': [g1, g2]})
+    assert adata.raw is not None and adata.raw.n_vars == adata.n_vars - 1
+    assert adata.varm['PCs'].shape == (adata.n_vars, 2)
