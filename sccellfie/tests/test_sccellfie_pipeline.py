@@ -179,15 +179,11 @@ def test_compute_neighbors_pipeline_basic(mock_adata):
     assert 'X_umap' in mock_adata.obsm
 
 
-# @pytest.mark.skipif(
-#    pytest.importorskip("harmonypy", reason="harmony not installed"),
-#    reason="harmony not installed"
-# )
-# def test_compute_neighbors_pipeline_with_harmony(mock_adata):
-#    compute_neighbors_pipeline(mock_adata, batch_key='batch', n_neighbors=5)
-#    assert 'neighbors' in mock_adata.uns
-#    assert 'X_pca' in mock_adata.obsm
-#    assert 'X_pca_harmony' in mock_adata.obsm
+def test_compute_neighbors_pipeline_with_harmony(mock_adata):
+    pytest.importorskip("harmonypy")
+    compute_neighbors_pipeline(mock_adata, batch_key='batch', n_neighbors=5)
+    assert 'neighbors' in mock_adata.uns
+    assert mock_adata.obsm['X_pca_harmony'].shape == mock_adata.obsm['X_pca'].shape
 
 
 def test_compute_neighbors_pipeline_without_harmony(mock_adata):

@@ -1,4 +1,5 @@
 import scanpy as sc
+import numpy as np
 from tqdm import tqdm
 
 from sccellfie.datasets.database import load_sccellfie_database
@@ -436,10 +437,14 @@ def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True):
     adata.obsm['X_pca'] = bdata.obsm['X_pca']
     if batch_key:
         try:
-            sc.external.pp.harmony_integrate(bdata, batch_key, verbose)
+            import harmonypy
+            # Called directly: scanpy's wrapper transposes Z_corr, which breaks with harmonypy>=2 (cells x PCs)
+            z = harmonypy.run_harmony(bdata.obsm['X_pca'].astype(np.float64), bdata.obs, batch_key,
+                                      verbose=verbose).Z_corr
+            z = np.asarray(z)
             rep = 'X_pca_harmony'
-            adata.obsm[rep] = bdata.obsm[rep]
-        except:
+            adata.obsm[rep] = z if z.shape[0] == bdata.n_obs else z.T
+        except ImportError:
             rep = 'X_pca'
     else:
         rep = 'X_pca'
