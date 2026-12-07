@@ -1,6 +1,9 @@
 import math
+import warnings
 import numpy as np
 import pandas as pd
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from sklearn.preprocessing import LabelEncoder
 from statsmodels.stats.multitest import multipletests
 from tqdm import tqdm
@@ -11,7 +14,7 @@ from sccellfie.preprocessing.matrix_utils import get_matrix_gene_expression
 
 def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1000,
                          layer=None, use_raw=False, genes=None, agg_func='trimean',
-                         continuous_key=None, random_seed=None):
+                         continuous_key=None, random_seed=None, sample_key=None, min_cells=10):
     """
     Generates pseudo-bulk samples from single-cell data. Each pseudo-bulk
     represents a group of cells from the same cell type.
@@ -57,13 +60,27 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
     random_seed : int, optional (default: None)
         Random seed for reproducible pseudo-bulk generation.
 
+    sample_key : str, optional (default: None)
+        The key in adata.obs with the sample/donor of each cell. If provided,
+        one pseudo-bulk is generated per (cell type, sample) pair instead of
+        random groups that pool cells from different samples, so pseudo-bulks
+        are not pseudo-replicates of the same donor. ´n_pseudobulks´ is ignored
+        and ´cells_per_bulk´ caps the number of cells per pseudo-bulk.
+
+    min_cells : int, optional (default: 10)
+        Only used with ´sample_key´. (Cell type, sample) pairs with fewer cells
+        are skipped.
+
     Returns
     -------
     adata_pseudobulk : AnnData
         An AnnData object containing the pseudo-bulk samples. The expression
         values are aggregated across the cells in each pseudo-bulk. The obs
-        DataFrame contains the cell type annotations and the continuous values
-        if provided.
+        DataFrame contains the cell type annotations, the sample (if ´sample_key´
+        is provided) and the continuous values if provided.
+
+    pseudobulk_ids : pandas.Series
+        Pseudo-bulk assigned to each cell (NaN for cells not used).
     """
     # Generate pseudo-bulk assignments
     pseudobulk_ids = pd.Series(index=adata.obs.index, dtype=str)
@@ -79,7 +96,26 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
     # Create RNG instance for reproducibility
     rng = np.random.RandomState(random_seed)
 
-    for cell_type in adata.obs[cell_type_key].unique():
+    sample_values = {}
+    if sample_key is not None:
+        # One pseudo-bulk per (cell type, sample): pooling samples makes pseudo-bulks pseudo-replicates
+        groups = adata.obs.groupby([cell_type_key, sample_key], observed=True).groups
+        for (cell_type, sample), idx in groups.items():
+            if len(idx) < min_cells:
+                continue
+            idx = sorted(idx)
+            if len(idx) > cells_per_bulk:
+                idx = rng.choice(idx, size=cells_per_bulk, replace=False)
+            bulk_id = f"{cell_type}_bulk_{sample}"
+            valid_pseudobulks.append(bulk_id)
+            pseudobulk_ids.loc[idx] = bulk_id
+            sample_values[bulk_id] = sample
+            if continuous_key is not None:
+                continuous_values[bulk_id] = adata.obs.loc[idx, continuous_key].mean()
+        if not valid_pseudobulks:
+            raise ValueError(f"No (cell type, sample) pair has at least {min_cells} cells.")
+
+    for cell_type in (adata.obs[cell_type_key].unique() if sample_key is None else []):
         ct_cells = available_cells[cell_type]
 
         if len(ct_cells) < cells_per_bulk:
@@ -124,6 +160,8 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
 
     # Create the obs DataFrame for the pseudo-bulk AnnData
     obs_df = pd.DataFrame({cell_type_key: bulk_cell_types}, index=pseudobulk_data.index)
+    if sample_key is not None:
+        obs_df[sample_key] = pd.Series(sample_values)
 
     # Add continuous values if they were calculated
     if continuous_key is not None:
@@ -142,7 +180,7 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
 
 def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=None, genes=None,
                   layer=None, use_raw=False, n_splines=10, spline_order=3, lam=0.6, normalize=False, use_pseudobulk=False, n_pseudobulks=5,
-                  cells_per_bulk=1000, pseudobulk_agg='trimean', **kwargs):
+                  cells_per_bulk=1000, pseudobulk_agg='trimean', sample_key=None, min_cells=10, **kwargs):
     """
     Fits Generalized Additive Models (GAMs) to single-cell data for each gene.
 
@@ -204,6 +242,21 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         Options are 'mean', 'median', '25p' (25th percentile), '75p' (75th percentile),
         'trimean' (0.5*Q2 + 0.25(Q1+Q3)), and 'topmean' (computed among the top `top_percent`% of values).
 
+    sample_key : str, optional (default: None)
+        The key in adata.obs with the sample/donor of each cell. If provided, the GAM
+        includes a sample factor term, y ~ s(position) + f(sample), and the reported
+        p-value is that of the smooth term adjusted for sample differences. With
+        ´use_pseudobulk=True´, pseudo-bulks are also built per (cell type, sample)
+        (see ´generate_pseudobulks´). Requires samples observed at more than one
+        position (cell type or continuous value); otherwise the trend cannot be
+        separated from sample effects and a ValueError is raised. Samples missing at
+        some positions are supported; a warning is emitted if samples split into groups
+        that never share a position.
+
+    min_cells : int, optional (default: 10)
+        Only used with ´sample_key´ and ´use_pseudobulk=True´. Minimum cells per
+        (cell type, sample) pseudo-bulk.
+
     kwargs : dict, optional
         Additional keyword arguments to pass to the GAM model. You can find more about it
         in the pygam documentation: https://pygam.readthedocs.io/en/latest/api/gam.html.
@@ -221,7 +274,7 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
             return self.toarray()
         scipy.sparse.spmatrix.A = property(to_array)
 
-        from pygam import GAM, s
+        from pygam import GAM, s, f
     except ImportError:
         raise ImportError(
             "The pygam package is required for GAM analysis. "
@@ -241,7 +294,9 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
             use_raw=use_raw,
             genes=genes,
             agg_func=pseudobulk_agg,
-            continuous_key=continuous_key
+            continuous_key=continuous_key,
+            sample_key=sample_key,
+            min_cells=min_cells
         )
     else:
         adata_use = adata
@@ -287,6 +342,27 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         le = LabelEncoder()
         X = le.fit_transform(cell_type_order).reshape(-1, 1)
 
+    terms = s(0, n_splines=n_splines, basis='ps', spline_order=spline_order, lam=lam)
+    if sample_key is not None:
+        samples = pd.Categorical(obs_use[sample_key]).codes
+        if (samples < 0).any():
+            raise ValueError(f"`{sample_key}` contains missing values; drop or label those cells first.")
+        if pd.Series(X[:, 0]).groupby(samples).nunique().max() < 2:
+            raise ValueError(f"Each `{sample_key}` is observed at a single position, so the trend cannot be "
+                             "separated from sample effects. Fit without `sample_key`.")
+        # Sample-position bipartite graph: in separate components, shifts between them are confounded with samples
+        pos_codes = pd.factorize(X[:, 0])[0]
+        n_s, n_p = samples.max() + 1, pos_codes.max() + 1
+        graph = coo_matrix((np.ones(len(samples)), (samples, n_s + pos_codes)), shape=(n_s + n_p,) * 2)
+        n_comp = connected_components(graph, directed=False)[0]
+        if n_comp > 1:
+            warnings.warn(f"Samples form {n_comp} groups observed at non-overlapping positions; changes between "
+                          f"those groups are attributed to samples and only bridged by the spline's smoothness.")
+        X = np.column_stack([X[:, 0], samples])
+        # Unpenalized (lam~0): pygam's default penalty shrinks sample offsets towards 0, leaking them into the
+        # trend when samples cover different positions (e.g. staggered time points)
+        terms = terms + f(1, lam=1e-6)  # p_values[0] stays the smooth term
+
     # Prepare gene list
     if genes is None:
         genes = var_names.tolist()
@@ -300,7 +376,7 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
     for gene in tqdm(genes, desc='Fitting GAMs for each var in adata'):
         try:
             y = get_matrix_gene_expression(matrix, var_names, gene, normalize=normalize)
-            gam = GAM(s(0, n_splines=n_splines, basis='ps', spline_order=spline_order, lam=lam), **kwargs)
+            gam = GAM(terms, **kwargs)
             gam.fit(X, y)
 
             models[gene] = gam
