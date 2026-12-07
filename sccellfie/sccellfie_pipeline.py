@@ -1,3 +1,5 @@
+import warnings
+
 import scanpy as sc
 import numpy as np
 from tqdm import tqdm
@@ -457,6 +459,8 @@ def compute_neighbors_pipeline(adata, batch_key, n_neighbors=10, verbose=True, n
             rep = 'X_pca_harmony'
             adata.obsm[rep] = z if z.shape[0] == bdata.n_obs else z.T
         except ImportError:
+            warnings.warn(f"harmonypy is not installed, so batch_key='{batch_key}' was ignored and "
+                          "neighbors use uncorrected PCA. Install it with `pip install harmonypy`.")
             rep = 'X_pca'
     else:
         rep = 'X_pca'

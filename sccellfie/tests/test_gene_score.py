@@ -114,3 +114,20 @@ def test_compute_gene_scores_gene_without_threshold_scores_zero():
     compute_gene_scores(adata, thr)
     assert adata.layers['gene_scores'].shape == adata.shape
     assert np.all(adata.layers['gene_scores'][:, 0] == 0)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, np.nan, np.inf])
+def test_compute_gene_scores_rejects_invalid_thresholds(bad):
+    adata = create_controlled_adata()
+    thresholds = pd.DataFrame({'threshold': 1.0}, index=adata.var_names)
+    thresholds.iloc[0, 0] = bad
+    with pytest.raises(ValueError, match="finite and positive"):
+        compute_gene_scores(adata, thresholds)
+
+
+def test_compute_gene_scores_ignores_invalid_threshold_of_absent_gene():
+    adata = create_controlled_adata()
+    thresholds = pd.DataFrame({'threshold': 1.0}, index=list(adata.var_names) + ['NOT_IN_DATA'])
+    thresholds.loc['NOT_IN_DATA', 'threshold'] = 0.0
+    compute_gene_scores(adata, thresholds)
+    assert np.isfinite(adata.layers['gene_scores']).all()

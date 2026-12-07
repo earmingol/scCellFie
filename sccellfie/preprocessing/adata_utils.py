@@ -36,14 +36,14 @@ def get_adata_gene_expression(adata, gene, layer=None, use_raw=False):
         Array containing the expression values for the specified gene.
     """
     if layer is not None:
-        X = adata.layers[layer]
+        X, var_names = adata.layers[layer], adata.var_names
     elif (use_raw) and (adata.raw is not None):
-        X = adata.raw.X
+        X, var_names = adata.raw.X, adata.raw.var_names  # .raw may hold other genes / another order
     else:
-        X = adata.X
+        X, var_names = adata.X, adata.var_names
 
-    if gene in adata.var_names:
-        expression = get_matrix_gene_expression(X, adata.var_names, gene)
+    if gene in var_names:
+        expression = get_matrix_gene_expression(X, var_names, gene)
     elif gene in adata.obs.columns:
         # Extract values from observation metadata
         expression = adata.obs[gene].values
@@ -329,7 +329,7 @@ def _pad_varm(varm, n_new):
 
 
 def transfer_variables(adata_target, adata_source, var_names, source_obs_col=None, target_obs_col=None,
-                       keep_sparse=True):
+                       keep_sparse=True, allow_positional_alignment=False):
     """
     Transfers variables from source AnnData to target AnnData, handling different sizes
     and maintaining sparse matrix format if needed.
@@ -355,6 +355,12 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
 
     keep_sparse : bool
         Whether to maintain sparse matrix format if present.
+
+    allow_positional_alignment : bool, optional (default: False)
+        Without matching columns, cells are aligned by ´obs_names´ (the source may contain
+        more cells than the target). If the names cannot be matched, a ValueError is raised
+        unless this is True, in which case cells are paired by position (requires equal
+        numbers of cells).
 
     Returns
     -------
@@ -417,19 +423,22 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
         if np.any(target_to_source == -1):
             raise ValueError("Some observations in target could not be mapped to source")
 
-    elif (adata_source.n_obs == adata_target.n_obs and adata_source.obs_names.is_unique
+    elif (adata_source.obs_names.is_unique and adata_target.obs_names.is_unique
           and adata_target.obs_names.isin(adata_source.obs_names).all()):
-        # Same cells, possibly in a different order: align by obs_names
+        # Target cells found in source (any order, source may be a superset): align by obs_names
         target_to_source = adata_source.obs_names.get_indexer(adata_target.obs_names)
-    else:
-        # obs_names don't match: fall back to positional alignment
+    elif allow_positional_alignment:
         if adata_source.n_obs != adata_target.n_obs:
             raise ValueError(
                 f"Number of observations don't match: {adata_source.n_obs} vs {adata_target.n_obs}"
             )
-        warnings.warn("obs_names of target and source do not match; transferring by position. "
-                      "Pass source_obs_col/target_obs_col to align by a barcode column.")
         target_to_source = np.arange(adata_source.n_obs)
+    else:
+        raise ValueError(
+            "Cells in target could not be matched to source by obs_names. Pass "
+            "source_obs_col/target_obs_col to align by a barcode column, or "
+            "allow_positional_alignment=True to pair cells by position."
+        )
 
     # Extract data for matching observations
     new_data = adata_source[target_to_source, var_names].X

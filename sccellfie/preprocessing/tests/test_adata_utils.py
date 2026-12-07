@@ -432,10 +432,13 @@ def test_transfer_variables_obs_size_mismatch():
     adata_source = create_adata_with_var_metadata(n_obs=50, n_vars=20)
     adata_target = create_adata_with_var_metadata(n_obs=40, n_vars=15)
 
+    adata_source.obs_names = [f'other_{c}' for c in adata_source.obs_names]  # names can't be matched
     var_to_transfer = adata_source.var_names[0]
 
-    with pytest.raises(ValueError, match="Number of observations don't match"):
+    with pytest.raises(ValueError, match="could not be matched"):
         transfer_variables(adata_target, adata_source, var_to_transfer)
+    with pytest.raises(ValueError, match="Number of observations don't match"):
+        transfer_variables(adata_target, adata_source, var_to_transfer, allow_positional_alignment=True)
 
 
 # Addition transfer tests
@@ -655,3 +658,39 @@ def test_transfer_variables_target_with_varm():
     out = transfer_variables(target, source, var_names=[source.var_names[0]])
     assert out.varm['PCs'].shape == (target.n_vars + 1, 2)
     assert np.all(out.varm['PCs'][-1] == 0)
+
+
+def test_get_adata_gene_expression_raw_uses_raw_var_names():
+    import anndata as ad
+    adata = ad.AnnData(np.array([[1., 2.]]), var=pd.DataFrame(index=['G1', 'G2']))
+    adata.raw = ad.AnnData(np.array([[10., 20., 30.]]), var=pd.DataFrame(index=['G0', 'G1', 'G2']))
+    assert np.allclose(get_adata_gene_expression(adata, 'G1', use_raw=True), [20.])
+    assert np.allclose(get_adata_gene_expression(adata, 'G0', use_raw=True), [10.])  # only in .raw
+
+
+def test_transfer_variables_unmatched_names_raise():
+    target = create_controlled_adata()
+    source = target.copy()
+    source.var_names = [f'src_{g}' for g in source.var_names]
+    source.obs_names = [f'other_{c}' for c in source.obs_names]
+    with pytest.raises(ValueError, match="could not be matched"):
+        transfer_variables(target, source, var_names=[source.var_names[0]])
+    out = transfer_variables(target, source, var_names=[source.var_names[0]], allow_positional_alignment=True)
+    got = out[:, source.var_names[0]].X
+    got = got.toarray() if issparse(got) else np.asarray(got)
+    exp = source[:, source.var_names[0]].X
+    exp = exp.toarray() if issparse(exp) else np.asarray(exp)
+    np.testing.assert_allclose(got, exp)
+
+
+def test_transfer_variables_source_superset():
+    source = create_controlled_adata()
+    source.var_names = [f'src_{g}' for g in source.var_names]
+    target = create_controlled_adata()[[2, 0]].copy()  # subset, different order
+    var = source.var_names[0]
+    out = transfer_variables(target, source, var_names=[var])
+    got = out[:, var].X
+    got = got.toarray() if issparse(got) else np.asarray(got)
+    exp = source[target.obs_names, var].X
+    exp = exp.toarray() if issparse(exp) else np.asarray(exp)
+    np.testing.assert_allclose(got, exp)

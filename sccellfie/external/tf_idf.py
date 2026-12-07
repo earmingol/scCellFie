@@ -64,6 +64,9 @@ def quick_markers(adata, cluster_key, cell_groups=None, layer=None, n_markers=10
         raise ValueError(f"`{cluster_key}` contains missing values; drop or label those cells first.")
     clusters = cluster_cat.codes
     unique_clusters = np.unique(clusters)
+    if len(unique_clusters) < 2:
+        raise ValueError("TF-IDF marker analysis requires at least two groups in "
+                         f"`{cluster_key}`; found {len(unique_clusters)}.")
     cl_counts = np.asarray([np.sum(clusters == cl) for cl in unique_clusters]).reshape(-1, 1)
 
     # Calculate observed and total frequency

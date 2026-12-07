@@ -287,3 +287,10 @@ def test_quick_markers_cluster_labels_with_unused_and_string_groups():
     adata.obs['ct'] = labels  # plain strings
     full = quick_markers(adata, cluster_key='ct')
     assert dict(zip(full['gene'], full['cluster'])) == {'G0': 'A', 'G1': 'B', 'G2': 'C'}
+
+
+def test_quick_markers_single_cluster_raises():
+    adata = create_random_adata(n_obs=20, n_vars=5)
+    adata.obs['one'] = 'A'
+    with pytest.raises(ValueError, match="at least two groups"):
+        quick_markers(adata, cluster_key='one')

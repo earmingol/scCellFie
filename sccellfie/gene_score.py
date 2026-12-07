@@ -55,6 +55,11 @@ def compute_gene_scores(adata, thresholds, use_raw=False, layer='gene_scores'):
     None
         A numpy.ndarray object containing the gene scores is added to adata.layers[layer].
 
+    Raises
+    ------
+    ValueError
+        If a threshold used for a gene in ´adata´ is zero, negative or not finite.
+
     Notes
     -----
     This score is computed as previously indicated in the CellFie paper (https://doi.org/10.1016/j.crmeth.2021.100040).
@@ -71,6 +76,11 @@ def compute_gene_scores(adata, thresholds, use_raw=False, layer='gene_scores'):
         X = X.toarray()
 
     _thresholds = thresholds.loc[genes, thresholds.columns[:1]] # Use only first column, to avoid issues
+    thr = _thresholds.iloc[:, 0]
+    bad = thr.index[~(np.isfinite(thr.to_numpy(dtype=float)) & (thr.to_numpy(dtype=float) > 0))]
+    if len(bad) > 0:  # 0 -> inf/nan scores, negative -> negative scores
+        raise ValueError(f"Thresholds must be finite and positive; invalid for {len(bad)} gene(s), "
+                         f"e.g. {list(bad[:5])}")
 
     # Layer must span all var_names; genes without a threshold score 0 (as missing genes in GPRs)
     gene_scores = np.zeros((adata.n_obs, adata.n_vars))

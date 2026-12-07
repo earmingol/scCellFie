@@ -186,10 +186,12 @@ def test_compute_neighbors_pipeline_with_harmony(mock_adata):
     assert mock_adata.obsm['X_pca_harmony'].shape == mock_adata.obsm['X_pca'].shape
 
 
-def test_compute_neighbors_pipeline_without_harmony(mock_adata):
-   compute_neighbors_pipeline(mock_adata, batch_key='batch', n_neighbors=5)
-   assert 'neighbors' in mock_adata.uns
-   assert 'X_pca' in mock_adata.obsm
+def test_compute_neighbors_pipeline_without_harmony(mock_adata, monkeypatch):
+    monkeypatch.setitem(__import__('sys').modules, 'harmonypy', None)  # makes `import harmonypy` fail
+    with pytest.warns(UserWarning, match="harmonypy is not installed"):
+        compute_neighbors_pipeline(mock_adata, batch_key='batch', n_neighbors=5)
+    assert 'neighbors' in mock_adata.uns
+    assert 'X_pca_harmony' not in mock_adata.obsm
 
 
 def test_compute_neighbors_pipeline_custom_n_neighbors(mock_adata):

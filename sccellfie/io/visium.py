@@ -86,8 +86,8 @@ def _read_visium_bins_parquet(
 
     positions = pd.read_parquet(path / "spatial" / "tissue_positions.parquet").set_index("barcode")
     adata.obs = adata.obs.join(positions, how="left")
-    # Same column order as scanpy.read_visium
-    adata.obsm["spatial"] = adata.obs[["pxl_row_in_fullres", "pxl_col_in_fullres"]].to_numpy()
+    # (x, y) = (pxl_col, pxl_row), as spatialdata-io's VisiumHD reader (and scanpy's order for CSV positions)
+    adata.obsm["spatial"] = adata.obs[["pxl_col_in_fullres", "pxl_row_in_fullres"]].to_numpy()
     adata.obsm["X_spatial"] = adata.obsm["spatial"].copy()
     adata.obs.drop(columns=["pxl_row_in_fullres", "pxl_col_in_fullres"], inplace=True)
 

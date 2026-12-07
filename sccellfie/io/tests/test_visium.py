@@ -165,5 +165,5 @@ def test_read_visium_hd_bins_parquet(fake_segmented_bundle):
                   "pxl_row_in_fullres": [5.0, 6.0], "pxl_col_in_fullres": [7.0, 8.0]}
                  ).to_parquet(bundle / "spatial" / "tissue_positions.parquet")
     adata = read_visium(bundle, is_hd=True, load_images=False)
-    np.testing.assert_allclose(adata.obsm["spatial"], [[5.0, 7.0], [6.0, 8.0]])
+    np.testing.assert_allclose(adata.obsm["spatial"], [[7.0, 5.0], [8.0, 6.0]])  # (x, y) = (col, row)
     assert adata.uns["spatial"]["libA"]["metadata"]["hd_layout"] == "bins"
