@@ -603,3 +603,9 @@ def test_generate_report_features_subset_and_reorder():
     sub = generate_report_from_adata(adata, group_by='grp', agg_func='mean', features=['d', 'a'])['agg_values']
     # features are rows of agg_values
     pd.testing.assert_frame_equal(sub.loc[['d', 'a']], full.loc[['d', 'a']], check_like=True)
+
+
+def test_generate_report_unknown_features_raise():
+    adata = create_random_adata(n_obs=50, n_vars=10)
+    with pytest.raises(ValueError, match="Features not found"):
+        generate_report_from_adata(adata, group_by='cluster', features=[adata.var_names[0], 'NOT_A_FEATURE'])

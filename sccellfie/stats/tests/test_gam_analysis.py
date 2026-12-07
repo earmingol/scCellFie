@@ -264,3 +264,21 @@ def test_fit_gam_sample_key_disconnected_warns():
     with pytest.warns(UserWarning, match="non-overlapping positions"):
         fit_gam_model(adata, 'pos', cell_type_order=list('ABCDEF'), use_pseudobulk=True, sample_key='donor',
                       pseudobulk_agg='mean', n_splines=4)
+
+
+def test_generate_pseudobulks_per_sample_continuous_and_min_cells():
+    adata = _donor_confounded_adata(n_genes=3)
+    adata.obs['t'] = np.arange(adata.n_obs, dtype=float)
+    pb, ids = generate_pseudobulks(adata, 'cell_type', sample_key='donor', continuous_key='t', agg_func='mean')
+    for bulk_id, row in pb.obs.iterrows():
+        assert np.isclose(row['t'], adata.obs.loc[ids == bulk_id, 't'].mean())
+    with pytest.raises(ValueError, match="at least"):
+        generate_pseudobulks(adata, 'cell_type', sample_key='donor', min_cells=10 ** 6)
+
+
+def test_fit_gam_sample_key_missing_values_raise():
+    adata = _donor_confounded_adata(n_genes=3)
+    adata.obs['donor'] = adata.obs['donor'].astype(object)
+    adata.obs.iloc[0, adata.obs.columns.get_loc('donor')] = np.nan
+    with pytest.raises(ValueError, match="missing values"):
+        fit_gam_model(adata, 'cell_type', cell_type_order=list('ABCD'), sample_key='donor')

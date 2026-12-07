@@ -262,3 +262,21 @@ def test_compute_neighbors_pipeline_custom_key(mock_adata):
     compute_neighbors_pipeline(mock_adata, batch_key=None, n_neighbors=5, neighbors_key='my_nn')
     assert 'my_nn' in mock_adata.uns
     assert mock_adata.uns['my_nn']['connectivities_key'] in mock_adata.obsp
+
+
+def test_compute_neighbors_pipeline_seurat_v3_on_counts(mock_adata):
+    # The pipeline backs up raw counts in layers['counts']; HVGs then use seurat_v3 on those counts
+    mock_adata.layers['counts'] = mock_adata.X.copy()
+    compute_neighbors_pipeline(mock_adata, batch_key=None, n_neighbors=5)
+    assert 'neighbors' in mock_adata.uns and 'X_umap' in mock_adata.obsm
+
+
+@pytest.mark.parametrize("cells_first", [True, False])
+def test_compute_neighbors_pipeline_harmony_orientation(mock_adata, monkeypatch, cells_first):
+    # harmonypy>=2 returns Z_corr as cells x PCs, older versions as PCs x cells; both must land as cells x PCs
+    import sys, types
+    def run_harmony(X, meta, key, verbose=True):
+        return types.SimpleNamespace(Z_corr=(X + 1) if cells_first else (X + 1).T)
+    monkeypatch.setitem(sys.modules, 'harmonypy', types.SimpleNamespace(run_harmony=run_harmony))
+    compute_neighbors_pipeline(mock_adata, batch_key='batch', n_neighbors=5, verbose=False)
+    np.testing.assert_allclose(mock_adata.obsm['X_pca_harmony'], mock_adata.obsm['X_pca'] + 1, rtol=1e-5)

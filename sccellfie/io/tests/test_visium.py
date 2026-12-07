@@ -164,6 +164,15 @@ def test_read_visium_hd_bins_parquet(fake_segmented_bundle):
     pd.DataFrame({"barcode": barcodes, "in_tissue": [1, 1], "array_row": [0, 0], "array_col": [0, 1],
                   "pxl_row_in_fullres": [5.0, 6.0], "pxl_col_in_fullres": [7.0, 8.0]}
                  ).to_parquet(bundle / "spatial" / "tissue_positions.parquet")
-    adata = read_visium(bundle, is_hd=True, load_images=False)
+    adata = read_visium(bundle, is_hd=True, load_images=False, source_image_path=bundle)
     np.testing.assert_allclose(adata.obsm["spatial"], [[7.0, 5.0], [8.0, 6.0]])  # (x, y) = (col, row)
+    assert adata.uns["spatial"]["libA"]["metadata"]["source_image_path"] == str(bundle.resolve())
     assert adata.uns["spatial"]["libA"]["metadata"]["hd_layout"] == "bins"
+
+
+def test_read_visium_segmented_without_geopandas(fake_segmented_bundle, monkeypatch):
+    import sys
+    bundle, _ = fake_segmented_bundle
+    monkeypatch.setitem(sys.modules, "geopandas", None)  # makes `import geopandas` fail
+    with pytest.raises(ImportError, match="requires geopandas"):
+        read_visium(bundle, is_hd=True, hd_layout="segmented", load_images=False)

@@ -298,10 +298,8 @@ def _var_index(adata, organism="human"):
     return var_idx
 
 
-def _zero_mask(adata, gene_subset, layer=None, var_idx=None):
+def _zero_mask(adata, gene_subset, var_idx, layer=None):
     """(n_cells, n_selected_genes) float matrix where entry is 1.0 iff expression == 0."""
-    if var_idx is None:
-        var_idx = _var_index(adata)
     genes_in_adata = [g for g in gene_subset if g in var_idx]
     if not genes_in_adata:
         return genes_in_adata, np.zeros((adata.n_obs, 0))
@@ -345,7 +343,7 @@ def _per_cell_task_impact(
     if not in_adata:
         return np.full(adata.n_obs, dataset_absent_impact)
 
-    _, zero_mat = _zero_mask(adata, in_adata, layer=layer, var_idx=var_idx)
+    _, zero_mat = _zero_mask(adata, in_adata, var_idx, layer=layer)
     impact_vec = impact_df.loc[in_adata, task].values.astype(float)
     cell_zero_impact = zero_mat @ impact_vec
     return cell_zero_impact + dataset_absent_impact

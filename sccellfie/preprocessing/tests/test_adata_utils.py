@@ -694,3 +694,13 @@ def test_transfer_variables_source_superset():
     exp = source[target.obs_names, var].X
     exp = exp.toarray() if issparse(exp) else np.asarray(exp)
     np.testing.assert_allclose(got, exp)
+
+
+def test_transfer_variables_dataframe_obsm_aligned_by_obs_names():
+    target = create_controlled_adata()
+    source = target[::-1].copy()  # same cells, reversed order
+    source.var_names = [f'src_{g}' for g in source.var_names]
+    source.obsm['coords'] = pd.DataFrame({'x': np.arange(source.n_obs, dtype=float)}, index=source.obs_names)
+    out = transfer_variables(target, source, var_names=[source.var_names[0]])
+    assert list(out.obsm['coords'].index) == list(target.obs_names)
+    np.testing.assert_array_equal(out.obsm['coords']['x'], source.obsm['coords'].loc[target.obs_names, 'x'])

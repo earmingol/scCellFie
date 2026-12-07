@@ -294,3 +294,11 @@ def test_quick_markers_single_cluster_raises():
     adata.obs['one'] = 'A'
     with pytest.raises(ValueError, match="at least two groups"):
         quick_markers(adata, cluster_key='one')
+
+
+def test_quick_markers_missing_cluster_raises():
+    adata = create_random_adata(n_obs=20, n_vars=5)
+    adata.obs['grp'] = ['A', 'B'] * 10
+    adata.obs.iloc[0, adata.obs.columns.get_loc('grp')] = np.nan
+    with pytest.raises(ValueError, match="missing values"):
+        quick_markers(adata, cluster_key='grp')
