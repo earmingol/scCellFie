@@ -37,14 +37,14 @@ def compute_var_assortativity(adata, var_name, spatial_network_key='spatial_netw
         H = nx.from_pandas_adjacency(H)
 
     if use_raw:
-        X = adata.raw.X
+        X, var_names = adata.raw.X, adata.raw.var_names  # raw may hold more genes than adata
     else:
-        X = adata.X
+        X, var_names = adata.X, adata.var_names
 
     if issparse(X):
         X = X.toarray()
 
-    _idx = np.argwhere(adata.var_names == var_name).item()
+    _idx = var_names.get_loc(var_name)
 
     # Add weights to nodes. This is the value in adata.X or adata.raw.X for each node
     weights = dict(zip(adata.obs_names, X[:, _idx].flatten()))
@@ -77,7 +77,7 @@ def compute_assortativity(adata, spatial_network_key='spatial_network', use_raw=
         is added to adata.uns['spatial_network']['assortativity'].
     """
     records = []
-    for var_ in tqdm(adata.var_names):
+    for var_ in tqdm(adata.raw.var_names if use_raw else adata.var_names):
         assort = compute_var_assortativity(adata, var_name=var_, spatial_network_key=spatial_network_key, use_raw=use_raw)
         records.append((var_, assort))
 

@@ -183,3 +183,12 @@ def test_save_result_summary_index_saving():
 
         melted_read = pd.read_csv(os.path.join(temp_dir, 'Melted.csv'))
         pd.testing.assert_frame_equal(melted.reset_index(drop=True), melted_read)
+
+def test_save_adata_keeps_callers_graph():
+    import networkx as nx
+    adata = create_random_adata_with_spatial(spatial_key='X_spatial')
+    create_knn_network(adata, n_neighbors=2, spatial_key='X_spatial')
+    with tempfile.TemporaryDirectory() as tmp:
+        save_adata(adata, tmp, 'x', verbose=False)
+        assert os.path.exists(os.path.join(tmp, 'x.h5ad'))
+    assert isinstance(adata.uns['spatial_network']['graph'], nx.Graph)

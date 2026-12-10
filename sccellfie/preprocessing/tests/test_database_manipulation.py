@@ -178,3 +178,17 @@ def test_empty_df():
     df = pd.DataFrame()
     result = handle_duplicate_indexes(df, 'A', 'min')
     assert result.empty
+
+def test_add_new_task_real_db_columns_and_existing_task():
+    # Shipped rxn_info has 4 columns (Reaction, GPR, GPR-symbol, Source); re-adding a task must not duplicate it.
+    task_by_rxn = pd.DataFrame({'R1': [1]}, index=['T1'])
+    task_by_gene = pd.DataFrame({'G1': [1]}, index=['T1'])
+    rxn_by_gene = pd.DataFrame({'G1': [1]}, index=['R1'])
+    task_info = pd.DataFrame({'Task': ['T1'], 'System': ['S1'], 'Subsystem': ['SS1']})
+    rxn_info = pd.DataFrame({'Reaction': ['R1'], 'GPR': ['HGNC:1'], 'GPR-symbol': ['G1'], 'Source': ['Recon']})
+    _, _, _, new_task_info, new_rxn_info = add_new_task(
+        task_by_rxn, task_by_gene, rxn_by_gene, task_info, rxn_info,
+        'T1', 'S1', 'SS1', ['R2'], ['HGNC:2'], ['G2'])
+    assert (new_task_info['Task'] == 'T1').sum() == 1
+    row = new_rxn_info.set_index('Reaction').loc['R2']
+    assert row['GPR-symbol'] == 'G2' and pd.isna(row['Source'])

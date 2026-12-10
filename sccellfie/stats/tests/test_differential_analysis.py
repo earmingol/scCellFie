@@ -293,3 +293,44 @@ def test_pairwise_differential_analysis_errors():
     # Test invalid order
     with pytest.raises(KeyError):
         pairwise_differential_analysis(adata, groupby='group', order=['nonexistent_group'])
+
+def _de_adata(conditions_by_ct, n=40, seed=0):
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    obs = [(ct, c) for ct, conds in conditions_by_ct.items() for c in conds for _ in range(n)]
+    adata = ad.AnnData(rng.random((len(obs), 3)).astype(np.float32))
+    adata.var_names = ['g0', 'g1', 'g2']
+    adata.obs['ct'] = [o[0] for o in obs]
+    adata.obs['cond'] = [o[1] for o in obs]
+    return adata
+
+
+def test_scanpy_de_same_pairs_for_every_cell_type():
+    # T1 lacks c3, T2 lacks c2: pairs must come from the whole dataset, not from T1 only.
+    adata = _de_adata({'T1': ['c1', 'c2'], 'T2': ['c1', 'c3']})
+    res = scanpy_differential_analysis(adata, cell_type=None, cell_type_key='ct', condition_key='cond',
+                                       min_cells=10)
+    tested = set(zip(res['cell_type'], res['group1'], res['group2']))
+    assert ('T1', 'c1', 'c2') in tested
+    assert ('T2', 'c1', 'c3') in tested
+
+
+def test_scanpy_de_ignores_raw():
+    # p-values/statistics must come from .X, like log2FC and Cohen's d.
+    adata = _de_adata({'T1': ['c1', 'c2']})
+    adata.X[adata.obs['cond'].values == 'c2', 0] += 5
+    raw = adata.copy()
+    raw.X = -raw.X  # opposite direction in raw
+    adata.raw = raw
+    res = scanpy_differential_analysis(adata, cell_type='T1', cell_type_key='ct', condition_key='cond',
+                                       min_cells=10)
+    row = res.set_index('feature').loc['g0']
+    assert np.sign(row['test_statistic']) == np.sign(row['cohens_d']) == 1
+
+
+def test_log2fc_zero_means():
+    from sccellfie.stats.differential_analysis import _log2fc
+    assert _log2fc(0, 0) == 0
+    assert _log2fc(0, 2) == pytest.approx(np.log2(300))
+    assert _log2fc(2, 0) == pytest.approx(-np.log2(300))
+    assert _log2fc(2, 4) == pytest.approx(1)

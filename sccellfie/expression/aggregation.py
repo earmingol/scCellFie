@@ -13,9 +13,11 @@ def agg_expression_cells(adata, groupby, layer=None, gene_symbols=None, agg_func
     adata : AnnData
         An `AnnData` object containing the expression data to be aggregated.
 
-    groupby : str
+    groupby : str or pandas.Series
         The key in the `adata.obs` DataFrame to group by. This could be any
-        categorical annotation of cells (e.g., cell type, condition).
+        categorical annotation of cells (e.g., cell type, condition). A Series
+        indexed by cell names can be passed instead, to group without writing
+        a column into `adata.obs`.
 
     layer : str, optional (default: None)
         The name of the layer in `adata` to use for aggregation. If `None`,
@@ -109,13 +111,14 @@ def agg_expression_cells(adata, groupby, layer=None, gene_symbols=None, agg_func
     else:
         gene_index = var_names
 
-    grouped = adata.obs[groupby]
+    # A Series (aligned to adata.obs_names) can be passed instead of an obs column name
+    grouped = groupby.reindex(adata.obs_names) if isinstance(groupby, pd.Series) else adata.obs[groupby]
     agg_expression = pd.DataFrame(index=gene_index)
 
     sparse_input = issparse(X)
 
     # --- Aggregate group by group; only densify what we must ---
-    for group in sorted(grouped.unique()):
+    for group in sorted(grouped.dropna().unique()):  # unlabelled (NaN) cells are skipped, as in pandas groupby
         group_mask = (grouped == group).values
         group_data = X[group_mask, :]
 

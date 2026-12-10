@@ -296,3 +296,16 @@ def test_generate_completeness_report_runs_both(simple_gpr, simple_task_by_rxn):
     pd.testing.assert_frame_equal(
         report["dataset"]["task_completeness"], dataset_only["task_completeness"]
     )
+
+
+def test_completeness_applies_correct_genes():
+    # adata uses 'MT-CO3', the DB uses 'COX3' (CORRECT_GENES['human']) -> must count as present.
+    gpr = {"R1": "COX3"}
+    task_by_rxn = pd.DataFrame([[1]], index=["T1"], columns=["R1"])
+    adata = _make_adata(["MT-CO3"], X=[[1.0], [0.0], [2.0]])
+
+    ds = compute_dataset_completeness(adata, gpr, task_by_rxn)
+    assert ds["task_completeness"].loc["T1", "fraction_present_all"] == 1.0
+
+    cell = compute_cell_completeness(adata, gpr, task_by_rxn, write_to_obs=False)
+    np.testing.assert_allclose(cell["per_cell"]["completeness_all"].values, [1.0, 0.0, 1.0])

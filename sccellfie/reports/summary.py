@@ -76,6 +76,12 @@ def generate_report_from_adata(adata, group_by, agg_func='trimean', layer=None, 
             # Use index numbers as feature names if not available
             feature_names = [f'Feature_{i}' for i in range(data_matrix.shape[1])]
     else:
+        # Subset/reorder the matrix to the requested features so names and columns stay aligned
+        features = list(features)
+        missing = [f for f in features if f not in adata.var_names]
+        if missing:
+            raise ValueError(f"Features not found in adata.var_names: {missing}")
+        data_matrix = data_matrix[:, adata.var_names.get_indexer(features)]
         feature_names = features
 
     # Extract metrics by group

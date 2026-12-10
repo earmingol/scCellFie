@@ -37,17 +37,15 @@ def obtain_hotspots(adata, spatial_key='X_spatial', use_raw=False):
 
     geometries = [Point(p[0], p[1]) for p in adata.obsm[spatial_key]]
 
-    for var_ in tqdm(adata.var_names):
-        if use_raw:
-            X = adata.raw.X
-        else:
-            X = adata.X
+    if use_raw:
+        X, var_names = adata.raw.X, adata.raw.var_names  # raw may hold more genes than adata
+    else:
+        X, var_names = adata.X, adata.var_names
 
-        if issparse(X):
-            X = X.toarray()
+    if issparse(X):
+        X = X.toarray()
 
-        var_idx = np.argwhere(adata.var_names == var_).item()
-
+    for var_idx, var_ in enumerate(tqdm(var_names)):
         gdf = gpd.GeoDataFrame({'intensity': X[:, var_idx].flatten()},
                                geometry=geometries)  # geometries represent pixel locations
         w = Queen.from_dataframe(gdf, use_index=False)

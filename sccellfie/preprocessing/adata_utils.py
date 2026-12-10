@@ -36,14 +36,14 @@ def get_adata_gene_expression(adata, gene, layer=None, use_raw=False):
         Array containing the expression values for the specified gene.
     """
     if layer is not None:
-        X = adata.layers[layer]
+        X, var_names = adata.layers[layer], adata.var_names
     elif (use_raw) and (adata.raw is not None):
-        X = adata.raw.X
+        X, var_names = adata.raw.X, adata.raw.var_names  # .raw may hold other genes / another order
     else:
-        X = adata.X
+        X, var_names = adata.X, adata.var_names
 
-    if gene in adata.var_names:
-        expression = get_matrix_gene_expression(X, adata.var_names, gene)
+    if gene in var_names:
+        expression = get_matrix_gene_expression(X, var_names, gene)
     elif gene in adata.obs.columns:
         # Extract values from observation metadata
         expression = adata.obs[gene].values
@@ -319,8 +319,17 @@ def transform_adata_gene_names(adata, filename=None, organism='human', copy=True
     return adata_mod
 
 
+def _pad_varm(varm, n_new):
+    """Zero-fill n_new rows onto every varm entry (e.g. PCA loadings) after variables are appended."""
+    out = {}
+    for key, value in varm.items():
+        value = np.asarray(value)
+        out[key] = np.vstack([value, np.zeros((n_new,) + value.shape[1:], dtype=value.dtype)])
+    return out
+
+
 def transfer_variables(adata_target, adata_source, var_names, source_obs_col=None, target_obs_col=None,
-                       keep_sparse=True):
+                       keep_sparse=True, allow_positional_alignment=False):
     """
     Transfers variables from source AnnData to target AnnData, handling different sizes
     and maintaining sparse matrix format if needed.
@@ -346,6 +355,12 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
 
     keep_sparse : bool
         Whether to maintain sparse matrix format if present.
+
+    allow_positional_alignment : bool, optional (default: False)
+        Without matching columns, cells are aligned by ´obs_names´ (the source may contain
+        more cells than the target). If the names cannot be matched, a ValueError is raised
+        unless this is True, in which case cells are paired by position (requires equal
+        numbers of cells).
 
     Returns
     -------
@@ -408,15 +423,25 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
         if np.any(target_to_source == -1):
             raise ValueError("Some observations in target could not be mapped to source")
 
-        # Extract data for matching observations
-        new_data = adata_source[target_to_source, var_names].X
-    else:
-        # Without matching columns, require same number of observations
+    elif (adata_source.obs_names.is_unique and adata_target.obs_names.is_unique
+          and adata_target.obs_names.isin(adata_source.obs_names).all()):
+        # Target cells found in source (any order, source may be a superset): align by obs_names
+        target_to_source = adata_source.obs_names.get_indexer(adata_target.obs_names)
+    elif allow_positional_alignment:
         if adata_source.n_obs != adata_target.n_obs:
             raise ValueError(
                 f"Number of observations don't match: {adata_source.n_obs} vs {adata_target.n_obs}"
             )
-        new_data = adata_source[:, var_names].X
+        target_to_source = np.arange(adata_source.n_obs)
+    else:
+        raise ValueError(
+            "Cells in target could not be matched to source by obs_names. Pass "
+            "source_obs_col/target_obs_col to align by a barcode column, or "
+            "allow_positional_alignment=True to pair cells by position."
+        )
+
+    # Extract data for matching observations
+    new_data = adata_source[target_to_source, var_names].X
 
     # Ensure sparse matrix format if needed
     if keep_sparse and not issparse(new_data):
@@ -445,10 +470,7 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
             # Check if this layer exists in source
             if adata_source.layers is not None and layer_name in adata_source.layers:
                 # Get layer data for new variables from source
-                if source_obs_col is not None and target_obs_col is not None:
-                    new_layer_data = adata_source[target_to_source, var_names].layers[layer_name]
-                else:
-                    new_layer_data = adata_source[:, var_names].layers[layer_name]
+                new_layer_data = adata_source[target_to_source, var_names].layers[layer_name]
 
                 # Ensure correct format
                 if keep_sparse:
@@ -490,27 +512,25 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
         # For source obsm data, we need to handle the same observation alignment as we did for X
         for key in adata_source.obsm.keys():
             if key not in new_obsm:  # Only add keys that don't exist in target
-                if source_obs_col is not None and target_obs_col is not None:
-                    new_obsm[key] = adata_source.obsm[key][target_to_source]
+                value = adata_source.obsm[key]
+                if isinstance(value, pd.DataFrame):
+                    new_obsm[key] = value.iloc[target_to_source].set_axis(adata_target.obs_names)
                 else:
-                    new_obsm[key] = adata_source.obsm[key]
+                    new_obsm[key] = value[target_to_source]
 
     # Handle obsp - combine target and source
     new_obsp = adata_target.obsp.copy() if adata_target.obsp is not None else {}
     if adata_source.obsp is not None:
         for key in adata_source.obsp.keys():
             if key not in new_obsp:  # Only add keys that don't exist in target
-                if source_obs_col is not None and target_obs_col is not None:
-                    new_obsp[key] = adata_source.obsp[key][target_to_source][:, target_to_source]
-                else:
-                    new_obsp[key] = adata_source.obsp[key]
+                new_obsp[key] = adata_source.obsp[key][target_to_source][:, target_to_source]
 
     # Create new obs with preserved dtypes
     new_obs = adata_target.obs.copy()
 
     # Preserve categorical dtypes
     for col in new_obs.columns:
-        if pd.api.types.is_categorical_dtype(adata_target.obs[col]):
+        if isinstance(adata_target.obs[col].dtype, pd.CategoricalDtype):  # is_categorical_dtype is removed in pandas 3
             new_obs[col] = new_obs[col].astype('category')
             # Preserve category ordering if it exists
             if hasattr(adata_target.obs[col], 'cat') and hasattr(adata_target.obs[col].cat, 'ordered') and \
@@ -530,7 +550,7 @@ def transfer_variables(adata_target, adata_source, var_names, source_obs_col=Non
         uns=adata_target.uns.copy(),
         obsm=new_obsm if new_obsm else None,
         obsp=new_obsp if new_obsp else None,
-        varm=adata_target.varm.copy() if adata_target.varm is not None else None,
+        varm=_pad_varm(adata_target.varm, len(var_names)) if adata_target.varm is not None else None,
         layers=new_layers if new_layers else None
     )
 

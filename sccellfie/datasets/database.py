@@ -42,6 +42,8 @@ def load_sccellfie_database(organism='human', task_folder=None, rxn_info_filenam
         'thresholds', and 'organism'.
         Examples of dataframes can be found at https://github.com/earmingol/scCellFie/raw/refs/heads/main/task_data/homo_sapiens/
     """
+    organism = organism.lower()  # 'Human' / 'MOUSE' accepted, as in the URL branch
+
     # Define default URLs for human and mouse data
     default_urls = {
         'human': 'https://github.com/earmingol/scCellFie/raw/refs/heads/main/task_data/homo_sapiens/',
@@ -80,7 +82,7 @@ def load_sccellfie_database(organism='human', task_folder=None, rxn_info_filenam
             'thresholds': os.path.join(base_path, default_file_names[organism]['thresholds'])
         }
     else:
-        base_path = default_urls.get(organism.lower())
+        base_path = default_urls.get(organism)
         if not base_path:
             raise ValueError("Invalid organism. Choose 'human' or 'mouse', or provide a custom folder path.")
         file_paths = {

@@ -58,8 +58,15 @@ def quick_markers(adata, cluster_key, cell_groups=None, layer=None, n_markers=10
     toc_bin = (toc > express_cut).astype(int)
 
     # Cluster information
-    clusters = pd.Categorical(adata_.obs[cluster_key]).codes
+    # Drop unused categories so codes are contiguous (0..k-1) and equal row positions below
+    cluster_cat = pd.Categorical(adata_.obs[cluster_key]).remove_unused_categories()
+    if (cluster_cat.codes < 0).any():
+        raise ValueError(f"`{cluster_key}` contains missing values; drop or label those cells first.")
+    clusters = cluster_cat.codes
     unique_clusters = np.unique(clusters)
+    if len(unique_clusters) < 2:
+        raise ValueError("TF-IDF marker analysis requires at least two groups in "
+                         f"`{cluster_key}`; found {len(unique_clusters)}.")
     cl_counts = np.asarray([np.sum(clusters == cl) for cl in unique_clusters]).reshape(-1, 1)
 
     # Calculate observed and total frequency
@@ -115,14 +122,14 @@ def quick_markers(adata, cluster_key, cell_groups=None, layer=None, n_markers=10
             second_best_cl = second_best_cluster_idx[gene_idx]
             marker_data.append({
                 'gene': gene,
-                'cluster': adata.obs[cluster_key].cat.categories[cl],
+                'cluster': cluster_cat.categories[cl],
                 'tf': tf[cl, gene_idx],
                 'idf': idf[gene_idx],
                 'tf_idf': tf_idf[cl, gene_idx],
                 'gene_frequency_outside_cluster': gene_freq_outside_cluster[cl, gene_idx],
                 'gene_frequency_global': gene_freq_global[gene_idx],
                 'second_best_tf': second_best_tf[cl, gene_idx],
-                'second_best_cluster': adata.obs[cluster_key].cat.categories[second_best_cl],
+                'second_best_cluster': cluster_cat.categories[second_best_cl],
                 'pval': p_values[cl, gene_idx],
                 'qval': q_values[cl, gene_idx]
             })

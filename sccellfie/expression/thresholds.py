@@ -8,6 +8,13 @@ from scipy import sparse
 from tqdm import tqdm
 
 
+def _dense_matrix(adata, use_raw=False):
+    """Dense expression matrix (sparse or dense input) and the var names of its columns."""
+    src = adata.raw if use_raw else adata
+    X = src.X.toarray() if sparse.issparse(src.X) else np.asarray(src.X)
+    return X, src.var_names
+
+
 def get_local_percentile_threshold(adata, percentile=0.75, lower_bound=1e-5, upper_bound=None, exclude_zeros=False, use_raw=False):
     """
     Obtains the local percentile threshold for each gene in a AnnData object.
@@ -39,10 +46,7 @@ def get_local_percentile_threshold(adata, percentile=0.75, lower_bound=1e-5, upp
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the local percentile threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
     if exclude_zeros:
         X = np.where(X==0, np.nan, X)
     thresholds = np.nanquantile(X, q=percentile, axis=0, method='midpoint')
@@ -50,7 +54,7 @@ def get_local_percentile_threshold(adata, percentile=0.75, lower_bound=1e-5, upp
         columns = ['threshold-{}'.format(p) for p in percentile]
     else:
         columns = ['threshold-{}'.format(percentile)]
-    thresholds = pd.DataFrame(thresholds.T, index=adata.var_names, columns=columns, dtype=float)
+    thresholds = pd.DataFrame(thresholds.T, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -101,19 +105,17 @@ def get_global_percentile_threshold(adata, percentile=0.75, lower_bound=1e-5, up
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the global percentile threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
     if exclude_zeros:
         X = np.where(X == 0, np.nan, X)
     thresholds = np.nanquantile(X, q=percentile, method='midpoint')
     if isinstance(percentile, list):
         columns = ['threshold-{}'.format(p) for p in percentile]
-        thresholds = pd.DataFrame({col: [thresholds[i]]*adata.shape[1] for i, col in enumerate(columns)})
+        thresholds = pd.DataFrame({col: [thresholds[i]]*len(var_names) for i, col in enumerate(columns)},
+                                  index=var_names)
     else:
         columns = ['threshold-{}'.format(percentile)]
-        thresholds = pd.DataFrame(thresholds.T, index=adata.var_names, columns=columns, dtype=float)
+        thresholds = pd.DataFrame(thresholds.T, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -161,15 +163,12 @@ def get_local_mean_threshold(adata, lower_bound=1e-5, upper_bound=None, exclude_
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the local mean threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
     if exclude_zeros:
         X = np.where(X==0, np.nan, X)
     thresholds = np.nanmean(X, axis=0)
     columns = ['threshold-mean']
-    thresholds = pd.DataFrame(thresholds, index=adata.var_names, columns=columns, dtype=float)
+    thresholds = pd.DataFrame(thresholds, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -215,15 +214,12 @@ def get_global_mean_threshold(adata, lower_bound=1e-5, upper_bound=None, exclude
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the global mean threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
     if exclude_zeros:
         X = np.where(X == 0, np.nan, X)
     thresholds = np.nanmean(X)
     columns = ['threshold-mean']
-    thresholds = pd.DataFrame(thresholds, index=adata.var_names, columns=columns, dtype=float)
+    thresholds = pd.DataFrame(thresholds, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -271,10 +267,7 @@ def get_local_trimean_threshold(adata, lower_bound=1e-5, upper_bound=None, exclu
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the local Tukey's trimean threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
 
     if exclude_zeros:
         X = np.where(X == 0, np.nan, X)
@@ -284,7 +277,7 @@ def get_local_trimean_threshold(adata, lower_bound=1e-5, upper_bound=None, exclu
     thresholds = (q1 + 2 * median + q3) / 4
 
     columns = ['threshold-trimean']
-    thresholds = pd.DataFrame(thresholds.T, index=adata.var_names, columns=columns, dtype=float)
+    thresholds = pd.DataFrame(thresholds.T, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -332,10 +325,7 @@ def get_global_trimean_threshold(adata, lower_bound=1e-5, upper_bound=None, excl
     thresholds: pandas.DataFrame
         A pandas.DataFrame object with the global Tukey's trimean threshold for each gene.
     """
-    if use_raw:
-        X = adata.raw.X.toarray()
-    else:
-        X = adata.X.toarray()
+    X, var_names = _dense_matrix(adata, use_raw)
 
     if exclude_zeros:
         X = np.where(X == 0, np.nan, X)
@@ -345,7 +335,7 @@ def get_global_trimean_threshold(adata, lower_bound=1e-5, upper_bound=None, excl
     thresholds = (q1 + 2 * median + q3) / 4
 
     columns = ['threshold-trimean']
-    thresholds = pd.DataFrame(thresholds, index=adata.var_names, columns=columns, dtype=float)
+    thresholds = pd.DataFrame(thresholds, index=var_names, columns=columns, dtype=float)
 
     if lower_bound is not None:
         if type(lower_bound) not in (int, float, complex):
@@ -594,7 +584,9 @@ def get_sccellfie_dataset_threshold(adata,
     if n_cells_sel == 0:
         raise ValueError("`cell_mask` selected zero cells.")
 
-    already_normalized = (adata.uns.get('normalization', {}).get('method') == 'total_counts')
+    # uns['normalization'] describes adata.X only, never a layer or .raw
+    already_normalized = (layer is None and not use_raw
+                          and adata.uns.get('normalization', {}).get('method') == 'total_counts')
     do_normalize = (target_sum is not None) and (not already_normalized)
 
     resolved_key = None

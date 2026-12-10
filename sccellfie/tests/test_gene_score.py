@@ -94,3 +94,40 @@ def test_evaluate_determinant_gene(gpr_string, expected_gene):
     gpr_ast = gpr_to_ast(gpr_string)
     _, gene = compute_gpr_gene_score(gpr_ast, gene_values)
     assert gene == expected_gene, f"For GPR '{gpr_string}', expected {expected_gene}, got {gene}"
+
+def test_compute_gene_scores_follows_adata_order():
+    # Thresholds in a different order than adata.var_names: layer columns must follow var_names,
+    # which is how compute_reaction_activity reads them back.
+    adata = create_controlled_adata()
+    genes = list(adata.var_names)
+    thr = pd.DataFrame({'threshold': np.arange(1, len(genes) + 1, dtype=float)}, index=genes[::-1])
+    compute_gene_scores(adata, thr)
+    X = adata.X.toarray() if issparse(adata.X) else np.asarray(adata.X)
+    expected = gene_score(X, thr.loc[genes, 'threshold'].values[None, :])
+    np.testing.assert_allclose(adata.layers['gene_scores'], expected)
+
+
+def test_compute_gene_scores_gene_without_threshold_scores_zero():
+    adata = create_controlled_adata()
+    genes = list(adata.var_names)
+    thr = pd.DataFrame({'threshold': 0.5}, index=genes[1:])  # first gene has no threshold
+    compute_gene_scores(adata, thr)
+    assert adata.layers['gene_scores'].shape == adata.shape
+    assert np.all(adata.layers['gene_scores'][:, 0] == 0)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, np.nan, np.inf])
+def test_compute_gene_scores_rejects_invalid_thresholds(bad):
+    adata = create_controlled_adata()
+    thresholds = pd.DataFrame({'threshold': 1.0}, index=adata.var_names)
+    thresholds.iloc[0, 0] = bad
+    with pytest.raises(ValueError, match="finite and positive"):
+        compute_gene_scores(adata, thresholds)
+
+
+def test_compute_gene_scores_ignores_invalid_threshold_of_absent_gene():
+    adata = create_controlled_adata()
+    thresholds = pd.DataFrame({'threshold': 1.0}, index=list(adata.var_names) + ['NOT_IN_DATA'])
+    thresholds.loc['NOT_IN_DATA', 'threshold'] = 0.0
+    compute_gene_scores(adata, thresholds)
+    assert np.isfinite(adata.layers['gene_scores']).all()

@@ -109,14 +109,16 @@ def add_new_task(task_by_rxn, task_by_gene, rxn_by_gene, task_info, rxn_info,
         task_by_gene.loc[task_name] = task_by_gene.shape[1] * [0]
 
     # Annotate task
-    if task_name not in task_info.index:
-        task_info.loc[len(task_info)] = [task_name, task_system, task_subsystem]
+    # task_info has a RangeIndex; task names live in its first column ('Task')
+    if task_name not in task_info.iloc[:, 0].values:
+        task_info.loc[len(task_info)] = [task_name, task_system, task_subsystem] + [np.nan] * (task_info.shape[1] - 3)
 
     # Add rxns
     for rxn_name, gpr_hgnc, gpr_symbol in zip(rxn_names, gpr_hgncs, gpr_symbols):
         # Add to GPR rules
         if rxn_name not in rxn_info.Reaction.values.tolist():
-            rxn_info.loc[len(rxn_info)] = [rxn_name, gpr_hgnc, gpr_symbol]
+            # Extra columns (e.g. 'Source' in the shipped DB) are left empty
+            rxn_info.loc[len(rxn_info)] = [rxn_name, gpr_hgnc, gpr_symbol] + [np.nan] * (rxn_info.shape[1] - 3)
 
         # Add rxn to task_by_rxn
         df = task_by_rxn

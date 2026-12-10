@@ -114,3 +114,11 @@ def test_load_sccellfie_database_file_error(mock_read_csv, mock_read_json):
     assert isinstance(data, dict)
     assert all(value is None for key, value in data.items() if key != 'organism')
     assert data['organism'] == 'human'
+
+def test_load_sccellfie_database_organism_case_insensitive():
+    import os
+    folder = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'task_data', 'homo_sapiens')
+    if not os.path.isdir(folder):
+        pytest.skip("local task_data not available")
+    data = load_sccellfie_database(organism='Human', task_folder=folder)
+    assert data['organism'] == 'human' and data['thresholds'] is not None
