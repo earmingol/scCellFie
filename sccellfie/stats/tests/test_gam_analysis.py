@@ -282,3 +282,100 @@ def test_fit_gam_sample_key_missing_values_raise():
     adata.obs.iloc[0, adata.obs.columns.get_loc('donor')] = np.nan
     with pytest.raises(ValueError, match="missing values"):
         fit_gam_model(adata, 'cell_type', cell_type_order=list('ABCD'), sample_key='donor')
+
+
+def test_fit_gam_random_seed_reproducible():
+    adata = _donor_confounded_adata(n_genes=3)
+    kw = dict(cell_type_order=list('ABCD'), use_pseudobulk=True, n_pseudobulks=3, cells_per_bulk=50, random_seed=7)
+    r1, r2 = fit_gam_model(adata, 'cell_type', **kw), fit_gam_model(adata, 'cell_type', **kw)
+    assert r1['pseudobulk_assignments'].equals(r2['pseudobulk_assignments'])
+    pd.testing.assert_frame_equal(r1['scores'], r2['scores'])
+
+
+def test_fit_gam_trend_explained_deviance_separates_donor_effect():
+    # 'donor_heavy': large donor offsets + weak trend; 'trend': strong trend, no donor effect
+    rng = np.random.default_rng(0)
+    n = 1200
+    donor = rng.integers(0, 6, n)
+    pos = rng.integers(0, 4, n)
+    y_donor = 3 * rng.normal(0, 1, 6)[donor] + 0.2 * pos + rng.normal(0, 1, n)
+    y_trend = 1.0 * pos + rng.normal(0, 1, n)
+    obs = pd.DataFrame({'ct': np.array(list('ABCD'))[pos], 'donor': [f'd{d}' for d in donor]},
+                       index=[f'c{i}' for i in range(n)])
+    adata = AnnData(np.c_[y_donor, y_trend], obs=obs, var=pd.DataFrame(index=['donor_heavy', 'trend']))
+    res = fit_gam_model(adata, 'ct', cell_type_order=list('ABCD'), sample_key='donor', n_splines=4)
+    sc = res['scores'].astype(float)
+    assert sc.loc['donor_heavy', 'explained_deviance'] > 0.8  # whole model, mostly donor
+    assert sc.loc['donor_heavy', 'explained_deviance_sample'] > 0.8
+    assert sc.loc['donor_heavy', 'trend_explained_deviance'] < 0.2
+    assert sc.loc['trend', 'trend_explained_deviance'] > 0.4
+    assert list(analyze_gam_results(res).index) == ['trend', 'donor_heavy']
+
+
+def test_fit_gam_sample_encoder_and_partial_dependence():
+    adata = _donor_confounded_adata(n_genes=2)
+    res = fit_gam_model(adata, 'cell_type', cell_type_order=list('ABCD'), use_pseudobulk=True,
+                        sample_key='donor', pseudobulk_agg='mean', n_splines=4)
+    assert res['sample_key'] == 'donor'
+    enc = res['sample_encoder']
+    assert list(enc.classes_) == sorted(adata.obs['donor'].unique())
+    gam = res['models']['g0']
+    pred = gam.predict(np.array([[0, enc.transform(['d0'])[0]]]))
+    assert np.isfinite(pred).all()
+    XX = gam.generate_X_grid(term=0)
+    assert np.isfinite(gam.partial_dependence(term=0, X=XX)).all()
+
+
+def _pseudotime_adata(donor_ranges, n_per_donor=300, n_genes=6, n_true=3, seed=0):
+    # One cell type; each donor's cells span a pseudotime range; donors differ in baseline
+    rng = np.random.default_rng(seed)
+    pt, donor = [], []
+    for d, (lo, hi) in enumerate(donor_ranges):
+        pt.append(rng.uniform(lo, hi, n_per_donor)); donor += [f'd{d}'] * n_per_donor
+    pt = np.concatenate(pt)
+    d_codes = np.array([int(x[1:]) for x in donor])
+    Y = rng.normal(0, 1, len(donor_ranges))[d_codes][:, None] + rng.normal(0, 1, (len(pt), n_genes))
+    Y[:, :n_true] += 3 * pt[:, None]
+    obs = pd.DataFrame({'ct': 'EVT', 'donor': donor, 'pt': pt}, index=[f'c{i}' for i in range(len(pt))])
+    return AnnData(Y - Y.min() + 0.1, obs=obs, var=pd.DataFrame(index=[f'g{i}' for i in range(n_genes)]))
+
+
+def test_fit_gam_continuous_overlap_uses_ranges(recwarn):
+    overlapping = _pseudotime_adata([(0, 1)] * 6)
+    fit_gam_model(overlapping, 'ct', continuous_key='pt', sample_key='donor', n_splines=5)
+    assert not any('non-overlapping' in str(w.message) for w in recwarn)  # exact values never coincide
+
+    staggered = _pseudotime_adata([(0, .4), (0, .4), (.3, .7), (.3, .7), (.6, 1), (.6, 1)])  # chained overlaps
+    fit_gam_model(staggered, 'ct', continuous_key='pt', sample_key='donor', n_splines=5)
+    assert not any('non-overlapping' in str(w.message) for w in recwarn)
+
+    for ranges in ([(0, .5)] * 3 + [(.5, 1)] * 3,  # split inside a quantile bin of 5: missed by binning
+                   [(0, .2), (0, .2), (.4, .6), (.4, .6), (.8, 1), (.8, 1)]):
+        with pytest.warns(UserWarning, match="non-overlapping positions"):
+            fit_gam_model(_pseudotime_adata(ranges), 'ct', continuous_key='pt', sample_key='donor', n_splines=5)
+
+
+def test_fit_gam_pseudobulks_with_position_bins_single_cell_type():
+    adata = _pseudotime_adata([(0, 1)] * 6)
+    kw = dict(continuous_key='pt', sample_key='donor', use_pseudobulk=True, pseudobulk_agg='mean', n_splines=4)
+    with pytest.raises(ValueError, match="single position"):  # one pseudobulk per donor: pseudotime averaged away
+        fit_gam_model(adata, 'ct', **kw)
+    res = fit_gam_model(adata, 'ct', n_position_bins=5, **kw)
+    p = res['scores']['p_value'].astype(float)
+    assert (p.iloc[:3] < 0.05).all() and (p.iloc[3:] > 0.05).all()
+
+
+def test_generate_pseudobulks_position_bins():
+    adata = _pseudotime_adata([(0, 1)] * 2, n_genes=2)
+    pb, ids = generate_pseudobulks(adata, 'ct', continuous_key='pt', n_position_bins=4, n_pseudobulks=2,
+                                   cells_per_bulk=50, agg_func='mean', random_seed=0)
+    assert sorted(pb.obs['position_bin'].unique()) == [0, 1, 2, 3]
+    bins = pd.qcut(adata.obs['pt'], 4, labels=False)
+    for bulk_id, row in pb.obs.iterrows():
+        cells = ids.index[ids == bulk_id]
+        assert (bins[cells] == row['position_bin']).all()
+    pb_s, _ = generate_pseudobulks(adata, 'ct', continuous_key='pt', n_position_bins=4, sample_key='donor',
+                                   agg_func='mean')
+    assert pb_s.n_obs == 8 and set(pb_s.obs.columns) >= {'donor', 'position_bin', 'pt'}
+    with pytest.raises(ValueError, match="requires `continuous_key`"):
+        generate_pseudobulks(adata, 'ct', n_position_bins=4)

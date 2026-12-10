@@ -14,7 +14,8 @@ from sccellfie.preprocessing.matrix_utils import get_matrix_gene_expression
 
 def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1000,
                          layer=None, use_raw=False, genes=None, agg_func='trimean',
-                         continuous_key=None, random_seed=None, sample_key=None, min_cells=10):
+                         continuous_key=None, random_seed=None, sample_key=None, min_cells=10,
+                         n_position_bins=None):
     """
     Generates pseudo-bulk samples from single-cell data. Each pseudo-bulk
     represents a group of cells from the same cell type.
@@ -71,6 +72,14 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
         Only used with ´sample_key´. (Cell type, sample) pairs with fewer cells
         are skipped.
 
+    n_position_bins : int, optional (default: None)
+        Only used with ´continuous_key´. Cells are split into this many quantile
+        bins of ´continuous_key´ (computed over all cells), and pseudo-bulks are
+        built within each (cell type, bin) — or (cell type, sample, bin) with
+        ´sample_key´ — so variation along a continuous trajectory is not averaged
+        away (e.g. a trajectory within a single cell type). The bin is stored in
+        the obs column 'position_bin'. If None, cells are not binned.
+
     Returns
     -------
     adata_pseudobulk : AnnData
@@ -96,17 +105,34 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
     # Create RNG instance for reproducibility
     rng = np.random.RandomState(random_seed)
 
+    bins = None
+    if n_position_bins is not None:
+        if continuous_key is None:
+            raise ValueError("`n_position_bins` requires `continuous_key`.")
+        # Global quantile bins, so a trajectory inside one cell type keeps several positions
+        bins = pd.qcut(adata.obs[continuous_key], q=n_position_bins, labels=False, duplicates='drop')
+        available_cells = {(ct, b): set(idx) for (ct, b), idx in
+                           adata.obs.groupby([adata.obs[cell_type_key], bins], observed=True).groups.items()}
+    else:
+        available_cells = {(ct, None): cells for ct, cells in available_cells.items()}
+
     sample_values = {}
+    bin_values = {}
     if sample_key is not None:
-        # One pseudo-bulk per (cell type, sample): pooling samples makes pseudo-bulks pseudo-replicates
-        groups = adata.obs.groupby([cell_type_key, sample_key], observed=True).groups
-        for (cell_type, sample), idx in groups.items():
+        # One pseudo-bulk per (cell type, sample[, bin]): pooling samples makes pseudo-bulks pseudo-replicates
+        keys = [adata.obs[cell_type_key], adata.obs[sample_key]] + ([bins] if bins is not None else [])
+        groups = adata.obs.groupby(keys, observed=True).groups
+        for key, idx in groups.items():
+            cell_type, sample = key[0], key[1]
             if len(idx) < min_cells:
                 continue
             idx = sorted(idx)
             if len(idx) > cells_per_bulk:
                 idx = rng.choice(idx, size=cells_per_bulk, replace=False)
             bulk_id = f"{cell_type}_bulk_{sample}"
+            if bins is not None:
+                bulk_id += f"_bin{int(key[2])}"
+                bin_values[bulk_id] = int(key[2])
             valid_pseudobulks.append(bulk_id)
             pseudobulk_ids.loc[idx] = bulk_id
             sample_values[bulk_id] = sample
@@ -115,8 +141,7 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
         if not valid_pseudobulks:
             raise ValueError(f"No (cell type, sample) pair has at least {min_cells} cells.")
 
-    for cell_type in (adata.obs[cell_type_key].unique() if sample_key is None else []):
-        ct_cells = available_cells[cell_type]
+    for (cell_type, b), ct_cells in (available_cells.items() if sample_key is None else []):
 
         if len(ct_cells) < cells_per_bulk:
             print(f"Warning: Cell type {cell_type} has fewer than {cells_per_bulk} cells.")
@@ -125,8 +150,10 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
             possible_pseudobulks = min(math.ceil(len(ct_cells) / cells_per_bulk), n_pseudobulks) # Respect the maximum allowed pseudobulks
 
         for i in range(possible_pseudobulks):
-            bulk_id = f"{cell_type}_bulk_{i + 1}"
+            bulk_id = f"{cell_type}_bulk_{i + 1}" if b is None else f"{cell_type}_bulk_bin{int(b)}_{i + 1}"
             valid_pseudobulks.append(bulk_id)
+            if b is not None:
+                bin_values[bulk_id] = int(b)
 
             # Select cells for this pseudo-bulk
             selected_cells = rng.choice(  # Using rng instead of np.random
@@ -166,6 +193,8 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
     # Add continuous values if they were calculated
     if continuous_key is not None:
         obs_df[continuous_key] = pd.Series(continuous_values)
+    if bins is not None:
+        obs_df['position_bin'] = pd.Series(bin_values)
 
     # Create pseudo-bulk AnnData
     from anndata import AnnData
@@ -180,7 +209,8 @@ def generate_pseudobulks(adata, cell_type_key, n_pseudobulks=5, cells_per_bulk=1
 
 def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=None, genes=None,
                   layer=None, use_raw=False, n_splines=10, spline_order=3, lam=0.6, normalize=False, use_pseudobulk=False, n_pseudobulks=5,
-                  cells_per_bulk=1000, pseudobulk_agg='trimean', sample_key=None, min_cells=10, **kwargs):
+                  cells_per_bulk=1000, pseudobulk_agg='trimean', sample_key=None, min_cells=10,
+                  n_position_bins=None, random_seed=None, **kwargs):
     """
     Fits Generalized Additive Models (GAMs) to single-cell data for each gene.
 
@@ -200,7 +230,8 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
     continuous_key : str, optional (default: None)
         The key in adata.obs that contains continuous values to include in the
         GAM models. If None, continuous values are not included. This is useful
-        for trajectory analysis or other continuous annotations.
+        for trajectory analysis or other continuous annotations. The GAM uses the
+        rank of these values as position, so fitted trends are on a rank scale.
 
     genes : list, optional (default: None)
         List of gene names to include in the GAM models. If None, all genes are included.
@@ -251,11 +282,20 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         position (cell type or continuous value); otherwise the trend cannot be
         separated from sample effects and a ValueError is raised. Samples missing at
         some positions are supported; a warning is emitted if samples split into groups
-        that never share a position.
+        that never share a position (cell types), or whose position ranges never overlap
+        (´continuous_key´).
 
     min_cells : int, optional (default: 10)
         Only used with ´sample_key´ and ´use_pseudobulk=True´. Minimum cells per
         (cell type, sample) pseudo-bulk.
+
+    n_position_bins : int, optional (default: None)
+        Only used with ´continuous_key´ and ´use_pseudobulk=True´. Pseudo-bulks are
+        built within quantile bins of ´continuous_key´ (see ´generate_pseudobulks´),
+        so a continuous trajectory is not averaged away, e.g. within one cell type.
+
+    random_seed : int, optional (default: None)
+        Random seed for reproducible pseudo-bulk generation.
 
     kwargs : dict, optional
         Additional keyword arguments to pass to the GAM model. You can find more about it
@@ -264,8 +304,31 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
     Returns
     -------
     result : dict
-        A dictionary containing the fitted GAM models, the model scores, and additional
-        information about the pseudo-bulk assignments and cell type encoder when applicable.
+        A dictionary with:
+
+        - 'models': fitted pygam GAM per gene.
+        - 'scores': DataFrame of fit statistics per gene. 'p_value' is that of the
+          trend (smooth term). 'explained_deviance', 'mcfadden_r2', 'scale', etc.
+          describe the whole model, which includes the sample term when ´sample_key´
+          is given. 'trend_explained_deviance' is the fraction of deviance explained
+          by the trend alone: equal to 'explained_deviance' without ´sample_key´ and,
+          with it, 1 - deviance(trend + sample) / deviance(sample only), i.e. the
+          variation explained by the trend beyond sample differences (partial R²
+          for Gaussian models). 'explained_deviance_sample' is the explained
+          deviance of the sample-only model.
+        - 'pseudobulk_assignments': pseudo-bulk of each cell (with ´use_pseudobulk´).
+        - 'cell_type_encoder': LabelEncoder of cell types (alphabetical encoding only).
+        - 'sample_key' and 'sample_encoder' (LabelEncoder of samples) with ´sample_key´.
+
+    Notes
+    -----
+    With ´sample_key´, models take two inputs, [position, sample code]. To plot the
+    sample-adjusted trend rather than the prediction for one sample, use the smooth
+    term's partial dependence::
+
+        gam = result['models'][feature]
+        XX = gam.generate_X_grid(term=0)
+        trend = gam.partial_dependence(term=0, X=XX)  # XX[:, 0] is the position
     """
     try:
         # This is a temporary fix for pygam to support newer versions of scipy
@@ -296,7 +359,9 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
             agg_func=pseudobulk_agg,
             continuous_key=continuous_key,
             sample_key=sample_key,
-            min_cells=min_cells
+            min_cells=min_cells,
+            n_position_bins=n_position_bins,
+            random_seed=random_seed
         )
     else:
         adata_use = adata
@@ -343,18 +408,30 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         X = le.fit_transform(cell_type_order).reshape(-1, 1)
 
     terms = s(0, n_splines=n_splines, basis='ps', spline_order=spline_order, lam=lam)
+    sample_le = None
     if sample_key is not None:
-        samples = pd.Categorical(obs_use[sample_key]).codes
-        if (samples < 0).any():
+        if obs_use[sample_key].isna().any():
             raise ValueError(f"`{sample_key}` contains missing values; drop or label those cells first.")
+        sample_le = LabelEncoder()
+        samples = sample_le.fit_transform(obs_use[sample_key].to_numpy())
         if pd.Series(X[:, 0]).groupby(samples).nunique().max() < 2:
             raise ValueError(f"Each `{sample_key}` is observed at a single position, so the trend cannot be "
-                             "separated from sample effects. Fit without `sample_key`.")
-        # Sample-position bipartite graph: in separate components, shifts between them are confounded with samples
-        pos_codes = pd.factorize(X[:, 0])[0]
-        n_s, n_p = samples.max() + 1, pos_codes.max() + 1
-        graph = coo_matrix((np.ones(len(samples)), (samples, n_s + pos_codes)), shape=(n_s + n_p,) * 2)
-        n_comp = connected_components(graph, directed=False)[0]
+                             "separated from sample effects. Fit without `sample_key`"
+                             + (" or use `n_position_bins`." if continuous_key is not None else "."))
+        # Groups of samples that never overlap: shifts between groups are confounded with samples
+        if continuous_key is not None:
+            # Continuous positions rarely coincide exactly: samples overlap if their position ranges overlap
+            ranges = pd.DataFrame({'p': X[:, 0], 's': samples}).groupby('s')['p'].agg(['min', 'max']).sort_values('min')
+            n_comp, reach = 0, -np.inf
+            for lo, hi in ranges.itertuples(index=False):
+                n_comp += lo > reach
+                reach = max(reach, hi)
+        else:
+            # Ordered categories: sample-position bipartite graph
+            pos_codes = pd.factorize(X[:, 0])[0]
+            n_s, n_p = samples.max() + 1, pos_codes.max() + 1
+            graph = coo_matrix((np.ones(len(samples)), (samples, n_s + pos_codes)), shape=(n_s + n_p,) * 2)
+            n_comp = connected_components(graph, directed=False)[0]
         if n_comp > 1:
             warnings.warn(f"Samples form {n_comp} groups observed at non-overlapping positions; changes between "
                           f"those groups are attributed to samples and only bridged by the spline's smoothness.")
@@ -380,6 +457,16 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
             gam.fit(X, y)
 
             models[gene] = gam
+            if sample_key is not None:
+                # Sample-only model: how much the trend explains beyond sample differences
+                gam0 = GAM(f(0, lam=1e-6), **kwargs).fit(samples.reshape(-1, 1), y)
+                # statistics_['deviance'] is scaled per model; explained deviances share the null deviance, so
+                # 1 - dev1/dev0 = (ed1 - ed0) / (1 - ed0)  (= 1 - RSS1/RSS0 for Gaussian models)
+                ed1 = gam.statistics_['pseudo_r2']['explained_deviance']
+                ed0 = gam0.statistics_['pseudo_r2']['explained_deviance']
+                trend_ed = (ed1 - ed0) / (1 - ed0) if ed0 < 1 else np.nan
+            else:
+                trend_ed = gam.statistics_['pseudo_r2']['explained_deviance']
             scores[gene] = {
                 'n_samples': gam.statistics_['n_samples'],
                 'edof': gam.statistics_['edof'],
@@ -390,8 +477,11 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
                 'p_value': gam.statistics_['p_values'][0],
                 'explained_deviance': gam.statistics_['pseudo_r2']['explained_deviance'],
                 'mcfadden_r2': gam.statistics_['pseudo_r2']['McFadden'],
-                'mcfadden_r2_adj': gam.statistics_['pseudo_r2']['McFadden_adj']
+                'mcfadden_r2_adj': gam.statistics_['pseudo_r2']['McFadden_adj'],
+                'trend_explained_deviance': trend_ed
             }
+            if sample_key is not None:
+                scores[gene]['explained_deviance_sample'] = gam0.statistics_['pseudo_r2']['explained_deviance']
 
         except Exception as e:
             print(f"Failed to fit GAM for gene {gene}:")
@@ -407,6 +497,10 @@ def fit_gam_model(adata, cell_type_key, cell_type_order=None, continuous_key=Non
         'pseudobulk_assignments': None,
         'cell_type_encoder': None
     }
+
+    if sample_key is not None:
+        result['sample_key'] = sample_key
+        result['sample_encoder'] = sample_le
 
     if use_pseudobulk:
         result['pseudobulk_assignments'] = pseudobulk_ids
@@ -462,5 +556,7 @@ def analyze_gam_results(gam_results, significance_threshold=0.05, fdr_level=0.05
     results_df = pd.concat([results_df, nan_results], axis=0)
     results_df['significant_fdr'] = results_df['adj_p_value'] < fdr_level
 
-    # Sort by explained deviance for final output
-    return results_df.sort_values('explained_deviance', ascending=False)
+    # Rank by the variation explained by the trend itself (beyond sample effects in sample-aware models);
+    # results from older versions lack the column
+    sort_col = 'trend_explained_deviance' if 'trend_explained_deviance' in results_df else 'explained_deviance'
+    return results_df.sort_values(sort_col, ascending=False)
